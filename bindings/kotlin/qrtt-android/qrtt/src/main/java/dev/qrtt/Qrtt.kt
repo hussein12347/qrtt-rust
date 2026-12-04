@@ -32,20 +32,39 @@ class QrttResult(private val artifacts: Map<String, JSONObject>) {
     val qurancaption: JSONObject get() = artifacts.getValue("qurancaption_segments.json")
 }
 
-class QrttEngine private constructor(private val handle: Pointer) {
+class QrttEngine private constructor(private val handle: Pointer) : java.io.Closeable {
 
     companion object {
         private val lib: QrttLibrary by lazy { Native.load("qrtt_vad", QrttLibrary::class.java) }
 
         /**
-         * @param dataDir directory holding `onnx/` and the reference files (the release
-         *   bundle's `data/`, copied into the app's files dir on first launch).
+         * @param dataDir directory holding `onnx/` and the reference files. Use
+         *   [QrttData.install] to get one: it copies what this library ships.
+         * @param modelPath the CTC model, `zipformer_p_arabic_v3.int8.onnx`. This is the
+         *   only file the app supplies; the download link is in the README. Null leaves
+         *   the engine's default, `<dataDir>/onnx/zipformer_p_arabic_v3.int8.onnx`.
          */
-        fun create(dataDir: String, qiraat: String = "hafs", blankPenalty: Float = 4.0f, threads: Int = 1): QrttEngine {
+        fun create(
+            dataDir: String,
+            modelPath: String? = null,
+            qiraat: String = "hafs",
+            blankPenalty: Float = 4.0f,
+            threads: Int = 1,
+        ): QrttEngine {
             val abi = lib.qrtt_abi_version()
             if (abi != 1) throw QrttException("qrtt ABI mismatch: library $abi, binding 1")
             val h = lib.qrtt_engine_new(dataDir, qiraat, blankPenalty, threads)
                 ?: throw QrttException("qrtt_engine_new returned null")
+            if (modelPath != null) {
+                if (!java.io.File(modelPath).isFile) {
+                    lib.qrtt_engine_free(h)
+                    throw QrttException("model file not found: $modelPath")
+                }
+                if (lib.qrtt_engine_set(h, "zip_model", modelPath) != 0) {
+                    lib.qrtt_engine_free(h)
+                    throw QrttException("the engine rejected the model path")
+                }
+            }
             return QrttEngine(h)
         }
     }
@@ -69,5 +88,7 @@ class QrttEngine private constructor(private val handle: Pointer) {
         return QrttResult(map)
     }
 
-    fun close() = lib.qrtt_engine_free(handle)
+    override fun close() {
+        lib.qrtt_engine_free(handle)
+    }
 }
