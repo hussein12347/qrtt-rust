@@ -1,6 +1,17 @@
 /* Minimal Tauri IPC shim: lets the unchanged upstream UI talk to the local Rust server over HTTP. */
 (function () {
   var cbs = {}, listeners = {}, nextId = 1, since = null;
+  var TOKEN = window.__QRTT_TOKEN__ || '';
+  // Every request carries the per-run token; a page from another origin never gets it.
+  var _fetch = window.fetch;
+  window.fetch = function (u, o) {
+    o = o || {};
+    var h = {};
+    if (o.headers) { if (typeof o.headers.forEach === 'function' && !Array.isArray(o.headers)) { o.headers.forEach(function (v, k) { h[k] = v; }); } else { Object.assign(h, o.headers); } }
+    h['X-Qrtt-Token'] = TOKEN;
+    o.headers = h;
+    return _fetch(u, o);
+  };
   async function ipc(cmd, args) {
     var r = await fetch('/ipc/' + encodeURIComponent(cmd), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(args || {}) });
     var j = await r.json().catch(function () { return null; });
@@ -47,7 +58,7 @@
       return id;
     },
     unregisterCallback: function (id) { delete cbs[id]; },
-    convertFileSrc: function (p) { return '/asset?path=' + encodeURIComponent(p); },
+    convertFileSrc: function (p) { return '/asset?path=' + encodeURIComponent(p) + '&t=' + encodeURIComponent(TOKEN); },
     invoke: async function (cmd, args, options) {
       args = args || {};
       if (cmd === 'plugin:event|listen') {
