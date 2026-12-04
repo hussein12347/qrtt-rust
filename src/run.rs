@@ -24,7 +24,10 @@ fn usage() -> ! {
            --progress              emit JSON progress lines on stdout\n\
            --worker                persistent worker mode on stdin/stdout\n\
            --serve                 HTTP server on 127.0.0.1 for web and app clients\n\
-           --port <n>              server port (default 8787)\n"
+           --port <n>              server port (default 8787)\n\
+           --ui-dir <dir>          editor UI to serve at / (with the Tauri IPC shim)\n\
+           --home <dir>            where the server keeps projects, uploads and exports\n\
+           --audio-dir <dir>       extra folder the server may read audio from\n"
     );
     std::process::exit(2);
 }
@@ -47,6 +50,9 @@ fn main() {
     let mut worker_mode = false;
     let mut serve_mode = false;
     let mut port: u16 = 8787;
+    let mut ui_dir = String::new();
+    let mut home = String::new();
+    let mut audio_dir = String::new();
 
     let mut i = 1;
     while i < args.len() {
@@ -103,6 +109,18 @@ fn main() {
                 serve_mode = true;
                 i += 1;
             }
+            "--ui-dir" => {
+                ui_dir = args[i + 1].clone();
+                i += 2;
+            }
+            "--audio-dir" => {
+                audio_dir = args[i + 1].clone();
+                i += 2;
+            }
+            "--home" => {
+                home = args[i + 1].clone();
+                i += 2;
+            }
             "--port" => {
                 port = args[i + 1].parse().unwrap_or(8787);
                 i += 2;
@@ -115,11 +133,14 @@ fn main() {
     }
 
     if serve_mode {
-        if let Err(e) = serve::run(port, &cfg.data_dir) {
-            eprintln!("{e}");
-            std::process::exit(1);
+        if home.is_empty() {
+            home = std::env::var("QRTT_HOME").unwrap_or_else(|_| {
+                let mut h = std::env::temp_dir();
+                h.push("qrtt-home");
+                h.to_string_lossy().into_owned()
+            });
         }
-        return;
+        std::process::exit(serve::run_with_audio_dir(&cfg.data_dir, &ui_dir, port, &home, &audio_dir));
     }
     if worker_mode {
         std::process::exit(worker::run(false, &cfg.data_dir));
