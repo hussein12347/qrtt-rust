@@ -1,28 +1,36 @@
 name: qrtt
-description: Flutter bindings for the Quran Recite2Text Rust engine (word-level timing from a recitation).
-version: 0.1.0
-homepage: https://github.com/Iam-Muslim/QuranReciteToText
+description: Word-level timings for Quran recitations, from the Rust engine. The
+  engine, its reference data and the VAD model are bundled; you only point it at
+  the CTC model file.
+version: 0.2.0
+repository: https://github.com/hussein12347/qrtt-rust
+issue_tracker: https://github.com/hussein12347/qrtt-rust/issues
+
 environment:
   sdk: ">=3.3.0 <4.0.0"
   flutter: ">=3.19.0"
+
 dependencies:
   flutter:
     sdk: flutter
   ffi: ^2.1.0
-  http: ^1.2.0
+  path_provider: ^2.1.4
+
 dev_dependencies:
   flutter_test:
     sdk: flutter
+  flutter_lints: ^5.0.0
+
 flutter:
   plugin:
     platforms:
       android:
         ffiPlugin: true
-      ios:
-        ffiPlugin: true
-      macos:
-        ffiPlugin: true
       windows:
         ffiPlugin: true
       linux:
         ffiPlugin: true
+  assets:
+    - assets/data/
+    - assets/data/onnx/
+    - assets/models/

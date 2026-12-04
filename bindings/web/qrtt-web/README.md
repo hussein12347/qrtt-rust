@@ -62,3 +62,15 @@ Open `example/index.html` from a local static server (any will do, for example
 The server runs the same Rust pipeline as the CLI: identical to the original Python
 implementation on x86_64 Linux (17 recordings, every phase and export file). See the
 main README for the one documented last-bit difference in numpy's log10.
+
+## Where the engine comes from
+
+The browser package talks to the local engine, so the only thing to set up is the model:
+
+```
+./serve.sh                 # from the Linux bundle: engine + built-in page on :8787
+```
+
+The bundle already carries the reference data, the VAD model and ONNX Runtime; `serve.sh`
+downloads the CTC model once if it is missing. Point this package at the server with
+`new Qrtt({ baseUrl: 'http://127.0.0.1:8787' })`.

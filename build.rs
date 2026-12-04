@@ -59,8 +59,12 @@ fn main() {
     // miniaudio needs the platform audio/thread libraries.
     println!("cargo:rustc-link-lib=m");
     match os.as_str() {
-        "linux" | "android" | "freebsd" => {
+        "linux" | "freebsd" => {
             println!("cargo:rustc-link-lib=pthread");
+            println!("cargo:rustc-link-lib=dl");
+        }
+        // Android has no separate libpthread: pthread lives in libc.
+        "android" => {
             println!("cargo:rustc-link-lib=dl");
         }
         "macos" | "ios" => {
