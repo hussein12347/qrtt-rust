@@ -1,21 +1,16 @@
-Put the shared library here, one folder per ABI:
+# jniLibs
+
+`libqrtt_vad.so` for arm64-v8a, armeabi-v7a and x86_64 is bundled here, built from the
+same Rust source with NDK r27c. `libc++_shared.so` next to it is the C++ runtime the
+engine links against, taken from the same NDK.
+
+To rebuild one ABI:
 
 ```
-jniLibs/arm64-v8a/libqrtt_vad.so
-jniLibs/armeabi-v7a/libqrtt_vad.so
-jniLibs/x86_64/libqrtt_vad.so
-```
-
-Build them with the Android NDK:
-
-```
-export NDK=$ANDROID_HOME/ndk/26.1.10909125
-export CC_aarch64_linux_android=$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android24-clang
+export CC_aarch64_linux_android=$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android21-clang
+export CXX_aarch64_linux_android=${CC_aarch64_linux_android}++
 export AR_aarch64_linux_android=$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-ar
-cargo build --release --target aarch64-linux-android
+export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=$CC_aarch64_linux_android
+cargo build --release --target aarch64-linux-android --lib
+cp target/aarch64-linux-android/release/libqrtt_vad.so <this folder>/arm64-v8a/
 ```
-
-The ONNX Runtime shared library for Android comes from
-`com.microsoft.onnxruntime:onnxruntime-android:1.23.2`; add that dependency and the
-loader finds `libonnxruntime.so` from the AAR (set `ORT_DYLIB_PATH` if you ship your
-own copy).
