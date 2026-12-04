@@ -1,13 +1,19 @@
 # qrtt for Windows (x86_64)
 
-The Rust engine that turns a recitation into word-level timings, packaged for Windows.
-It runs entirely on your machine: no Python, no server to install, no internet after the
-first download.
+The Rust engine that turns a recitation into word-level timings. It runs entirely on your
+machine: no Python, no server to install, no internet after the one model download.
 
-## 1. Unzip, then fetch the models once
+## 1. Get the model (once)
 
-Double-click **fetch.bat**. It downloads about 96 MB (both ONNX models and the reference
-data) into `data\`. Needs internet and PowerShell (both are on every Windows 10/11).
+Double-click **fetch.bat**. It downloads one file, the CTC model (72.7 MB), into
+`data\onnx\`. Everything else, the reference data, the voice-activity model, ONNX
+Runtime and the engine itself, is already in this folder.
+
+Download link, if you prefer to fetch it yourself and drop it in `data\onnx\`:
+
+```
+https://github.com/Iam-Muslim/Natlu/releases/download/models-latest/zipformer_p_arabic_v3.int8.onnx
+```
 
 ## 2. Run it
 
@@ -31,7 +37,9 @@ which writes the five JSON artifacts into `out\` (`output.json` holds the words)
 | `qrtt_vad.dll` | the same engine as a C library for C#, C++ or Flutter (`qrtt.h` is the header) |
 | `onnxruntime.dll` | ONNX Runtime 1.23.2, win-x64, the version the engine is built against |
 | `libc++.dll`, `libunwind.dll` | C++ runtime the build needs; keep them next to the exe |
-| `fetch.bat` / `fetch.ps1` | one-time model download |
+| `data\` | reference tables, `tokens.txt`, the Silero VAD model and the qiraat mappings (16 MB) |
+| `data\onnx\zipformer_p_arabic_v3.int8.onnx` | the CTC model, added by fetch.bat |
+| `fetch.bat` / `fetch.ps1` | downloads the CTC model only |
 | `serve.bat` / `run.bat` | start the local page / transcribe one file |
 | `open.bat` | waits a moment, then opens the page (serve.bat calls it) |
 | `example\` | a C# console app that calls `qrtt_vad.dll` directly: `dotnet run -- ..\data recitation.mp3` |
@@ -53,3 +61,9 @@ that was run and verified against the Python reference (17 recordings, 0 differe
 Expected accuracy on Windows: the pipeline is identical, but the audio decoder is
 compiled by a different compiler than the Linux build, so decoded samples can differ in
 the last bits. In everything measured that never changed a timing decision.
+
+## Licences
+
+Engine code MIT, ONNX Runtime MIT, Silero VAD MIT. The CTC model and the reference data
+come from `Iam-Muslim/QuranReciteToText` and `Iam-Muslim/Natlu`, which publish no licence
+file; the model is a download rather than something bundled here for that reason.
