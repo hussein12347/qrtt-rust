@@ -1,5 +1,5 @@
 @echo off
-rem Starts the local engine and its built-in page, then opens it in the browser.
+rem Starts the local engine with its built-in page, then opens it in the browser.
 setlocal
 set HERE=%~dp0
 set ORT_DYLIB_PATH=%HERE%onnxruntime.dll
@@ -10,5 +10,8 @@ if not exist "%HERE%data\onnx\zipformer_p_arabic_v3.int8.onnx" (
   pause
   exit /b 1
 )
-start "" http://127.0.0.1:%PORT%/
+start "" /min "%~dp0open.bat" %PORT%
 "%HERE%qrtt_vad.exe" --serve --port %PORT% --data-dir "%HERE%data" --home "%HERE%qhome"
+echo.
+echo server stopped.
+pause

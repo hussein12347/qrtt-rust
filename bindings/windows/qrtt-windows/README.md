@@ -33,7 +33,8 @@ which writes the five JSON artifacts into `out\` (`output.json` holds the words)
 | `libc++.dll`, `libunwind.dll` | C++ runtime the build needs; keep them next to the exe |
 | `fetch.bat` / `fetch.ps1` | one-time model download |
 | `serve.bat` / `run.bat` | start the local page / transcribe one file |
-| `example\` | a C# console app that calls `qrtt_vad.dll` directly |
+| `open.bat` | waits a moment, then opens the page (serve.bat calls it) |
+| `example\` | a C# console app that calls `qrtt_vad.dll` directly: `dotnet run -- ..\data recitation.mp3` |
 
 ## Security
 
