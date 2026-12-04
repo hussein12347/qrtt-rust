@@ -21,4 +21,7 @@ android {
 dependencies {
     // JNA is the whole binding layer: it calls the C ABI in libqrtt_vad.so directly.
     api("net.java.dev.jna:jna:5.14.0@aar")
+    // ONNX Runtime, the version the engine is built against. Gradle puts
+    // libonnxruntime.so into the APK for every ABI.
+    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.23.2")
 }

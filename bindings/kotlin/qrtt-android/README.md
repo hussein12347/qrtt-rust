@@ -1,31 +1,38 @@
 # qrtt-android (Kotlin)
 
-Android library module for the Rust engine. Kotlin holds no timing logic: it loads
+Android library for the Rust engine. Kotlin holds no timing logic: it loads
 `libqrtt_vad.so` through JNA, passes audio in, and parses the JSON the engine returns.
 
 ## Use it
 
 ```kotlin
-val engine = QrttEngine.create(dataDir = File(filesDir, "data").absolutePath)
-val out = engine.transcribeFile(audioPath)          // Rust decodes mp3/wav/flac/ogg
-val surahs = out.output.getJSONArray("surahs")   // surahs -> ayahs -> segments -> words
+// once, on first launch
+val dataDir = QrttData.install(context)
+
+// the CTC model is the only file your app supplies
+val engine = QrttEngine.create(dataDir = dataDir.absolutePath, modelPath = modelFile.absolutePath)
+val out = engine.transcribeFile(audioPath)     // Rust decodes mp3/wav/flac/ogg
+val words = out.output.getJSONArray("surahs")  // surahs -> ayahs -> segments -> words
 engine.close()
 ```
 
-`QrttResult` gives you all five artifacts: `output`, `phonemes`, `raw`, `recovery`,
-`qurancaption`.
+Model download link (72.7 MB, the one file you supply):
 
-## What to add to your app
+```
+https://github.com/Iam-Muslim/Natlu/releases/download/models-latest/zipformer_p_arabic_v3.int8.onnx
+```
 
-1. `implementation(project(":qrtt"))` (or publish the module to a local maven repo).
-2. The native library per ABI in `qrtt/src/main/jniLibs/<abi>/libqrtt_vad.so`; see the
-   README in that folder for the NDK build command.
-3. ONNX Runtime for Android:
-   `implementation("com.microsoft.onnxruntime:onnxruntime-android:1.23.2")`.
-4. The `data/` folder from the release bundle, copied out of your assets into the app's
-   files dir on first launch (96 MB, so do it once).
+## What the library ships
 
-Decoding happens in Rust (miniaudio), so no media plugin is needed for mp3/wav/flac/ogg.
+| Piece | Where |
+| --- | --- |
+| `libqrtt_vad.so` for arm64-v8a, armeabi-v7a, x86_64 | `src/main/jniLibs/<abi>/` |
+| `libc++_shared.so` per ABI | `src/main/jniLibs/<abi>/` |
+| reference data, `tokens.txt`, Silero VAD model, qiraat mappings (16 MB) | `src/main/assets/qrtt-data/` |
+| ONNX Runtime 1.23.2 | Gradle dependency `com.microsoft.onnxruntime:onnxruntime-android` |
+
+`QrttData.install(context)` copies the assets into `filesDir/qrtt/data` once, and the
+engine reads them from there.
 
 ## Build
 
@@ -33,13 +40,18 @@ Decoding happens in Rust (miniaudio), so no media plugin is needed for mp3/wav/f
 ./gradlew :qrtt:assembleRelease
 ```
 
-The example app is `:example`; it transcribes `sample.mp3` from the app's external files
-dir and lists the word timings.
+The example app is `:example`.
 
-## Accuracy
+## Status, honestly
 
-Same Rust pipeline as the CLI. On x86_64 Linux the output is identical to the original
-Python implementation (17 recordings, every phase and export file). On Android the
-pipeline is the same code, but the decoder is compiled by the NDK's clang instead of
-GCC 14.2, so decoded PCM can differ in the last bits from the Python reference; timing
-decisions were unaffected in everything measured so far.
+The Kotlin code and the module layout were written and reviewed here, and the native
+libraries were built with NDK r27c and checked to export all 8 C symbols, but this module
+has **not** been compiled with Gradle or run on a device: the build environment has no
+Android SDK. The Dart/Flutter package that wraps the same libraries is the one that was
+built and tested.
+
+## Licences
+
+Engine MIT, ONNX Runtime MIT, Silero VAD MIT. The CTC model and the reference data come
+from `Iam-Muslim/QuranReciteToText` and `Iam-Muslim/Natlu`, which publish no licence
+file; the model is not bundled for that reason.
