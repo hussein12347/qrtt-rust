@@ -45,3 +45,16 @@ x86_64 Linux (17 recordings, every phase and export file). On Apple platforms th
 decoder is compiled by clang instead of GCC 14.2, so decoded PCM can differ in the last
 bits from the Python reference; timing decisions were unaffected in everything measured
 so far.
+
+## The one file you supply
+
+The Swift package links the engine statically, so nothing else has to be installed at
+runtime: build `libqrtt_vad.a` from the Rust crate on a Mac, add it to the target, and
+point the engine at the CTC model:
+
+```
+https://github.com/Iam-Muslim/Natlu/releases/download/models-latest/zipformer_p_arabic_v3.int8.onnx
+```
+
+Status: written and reviewed, never built - the build environment has no Xcode. The
+Flutter package that wraps the same engine is the one that was built and tested.
