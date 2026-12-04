@@ -59,6 +59,52 @@ struct State {
     ready: Mutex<bool>,
 }
 
+
+const MINI_UI: &str = r#"<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>qrtt - local engine</title>
+<style>
+ body{font:15px system-ui,sans-serif;max-width:760px;margin:32px auto;padding:0 16px;color:#1b1b1b}
+ h1{font-size:20px;margin:0 0 4px} p.sub{color:#666;margin:0 0 20px}
+ #drop{border:2px dashed #bbb;border-radius:12px;padding:28px;text-align:center;cursor:pointer}
+ #drop.hover{border-color:#2b7;background:#f4fff9} #status{margin:14px 0;color:#555}
+ ol{padding-left:22px} li{font-variant-numeric:tabular-nums;margin:2px 0}
+ .w{font-size:17px} .t{color:#888;font-size:13px}
+</style></head><body>
+<h1>Quran Recite2Text - local engine</h1>
+<p class="sub">Everything runs on this machine. Pick a recitation (mp3, wav, flac, ogg).</p>
+<div id="drop">Drop an audio file here, or click to choose</div>
+<input id="file" type="file" accept="audio/*" hidden>
+<p id="status">Ready.</p>
+<ol id="words"></ol>
+<script>
+ const TOKEN = "__TOKEN__";
+ const drop = document.getElementById('drop'), input = document.getElementById('file');
+ const status = document.getElementById('status'), list = document.getElementById('words');
+ drop.onclick = () => input.click();
+ drop.ondragover = e => { e.preventDefault(); drop.classList.add('hover'); };
+ drop.ondragleave = () => drop.classList.remove('hover');
+ drop.ondrop = e => { e.preventDefault(); drop.classList.remove('hover'); if (e.dataTransfer.files[0]) run(e.dataTransfer.files[0]); };
+ input.onchange = () => { if (input.files[0]) run(input.files[0]); };
+ async function run(file) {
+   list.innerHTML = ''; status.textContent = 'Transcribing ' + file.name + ' ...';
+   const t0 = Date.now();
+   try {
+     const r = await fetch('/transcribe', { method: 'POST', headers: { 'Content-Type': 'application/octet-stream', 'X-Qrtt-Token': TOKEN }, body: file });
+     const j = await r.json();
+     if (!j.ok) throw new Error(j.error || ('HTTP ' + r.status));
+     const out = j.artifacts['output.json'];
+     let n = 0;
+     for (const s of out.surahs || []) for (const a of s.ayahs || []) for (const seg of a.segments || []) for (const w of seg.words || []) {
+       const li = document.createElement('li');
+       li.innerHTML = '<span class="w"></span> <span class="t">' + w.start.toFixed(3) + 's - ' + w.end.toFixed(3) + 's</span>';
+       li.querySelector('.w').textContent = w.word;
+       list.appendChild(li); n++;
+     }
+     status.textContent = n + ' words in ' + ((Date.now() - t0) / 1000).toFixed(1) + ' s';
+   } catch (e) { status.textContent = 'Failed: ' + e.message; }
+ }
+</script></body></html>"#;
+
 static ORIGIN: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 
 fn origin() -> &'static str {
@@ -676,6 +722,14 @@ fn handle(st: Arc<State>, mut req: Request) {
     let rel = if path == "/" { "index.html".to_string() } else { path.trim_start_matches('/').to_string() };
     if rel.contains("..") {
         return respond(req, 400, "text/plain", b"bad path".to_vec());
+    }
+    // No UI folder: serve the built-in page so the engine is usable out of the box.
+    if st.ui_dir.as_os_str().is_empty() || !st.ui_dir.join("index.html").is_file() {
+        if rel == "index.html" {
+            let html = MINI_UI.replace("__TOKEN__", &st.token);
+            return respond(req, 200, "text/html; charset=utf-8", html.into_bytes());
+        }
+        return respond(req, 404, "text/plain", b"not found".to_vec());
     }
     let mut fp = st.ui_dir.join(&rel);
     if !fp.is_file() {
