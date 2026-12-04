@@ -57,7 +57,7 @@ verification set.
 | --- | --- |
 | `src/lib.rs` | crate root; the CLI and every binding go through it |
 | `src/ffi.rs` | C ABI (`qrtt_engine_new`, `qrtt_run_file`, `qrtt_run_pcm`, ...), used by Flutter, Kotlin, Swift, C# and C/C++ |
-| `src/serve.rs` | `--serve` HTTP server (127.0.0.1), used by the web package and the desktop UI |
+| `src/serve.rs` | `--serve` HTTP server (127.0.0.1): editor UI + Tauri IPC bridge and the simple API |
 | `src/audio_wasm.rs` | wasm-only stand-in for `audio`: no decoder, hosts send PCM |
 | `src/pipeline.rs` | `run` (files) and `run_audio` (in-memory samples) share one code path |
 | `src/models.rs` | `build_all` returns the five artifacts in memory; `write_all` puts them on disk |

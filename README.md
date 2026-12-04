@@ -44,14 +44,29 @@ wrapper over it. Nothing is reimplemented per platform.
 Each platform also has its own branch (`flutter`, `kotlin-android`, `swift`, `web`,
 `windows`, `linux`) carrying that package, its example and the editor UI.
 
-### HTTP server
+### Local server and editor UI
 
 ```
-./qrtt_vad --serve --port 8787 --data-dir ./data
+./qrtt_vad --serve --port 8787 --data-dir ./data --ui-dir ./ui --home ./qhome
 ```
 
-`GET /health`, `POST /transcribe` (audio bytes, or `?pcm=1` with f32le mono 16 kHz).
-Returns `{"ok":true,"artifacts":{...}}`. Binds 127.0.0.1, CORS open.
+Then open http://127.0.0.1:8787/ - the editor UI is served from `ui/`, and
+`web/tauri-shim.js` is injected into `index.html` so the unchanged upstream front end
+talks to this server instead of a Tauri shell.
+
+| Route | Purpose |
+| --- | --- |
+| `GET /` | the editor UI, shim injected |
+| `POST /ipc/<command>` | the app commands: `run_align`, `get_audio_waveform`, `get_duration`, `list_projects`, `save_project`, `create_project`, `scan_audio_dir`, ... |
+| `GET /poll?since=N` | event stream (progress, complete, error) for the UI |
+| `POST /upload?name=X` | upload an audio file, returns its path |
+| `GET /asset?path=P` | local audio with HTTP Range support (waveform playback) |
+| `GET /health` | `{"ok":true,"version":"0.1.0"}` |
+| `POST /transcribe` | audio bytes (or `?pcm=1` f32le 16 kHz) -> `{"ok":true,"artifacts":{...}}` |
+
+The server binds 127.0.0.1 and runs the alignment in the same binary (`--worker`
+child), so there is no Python in the loop. `--home` is where projects, uploads and
+exports live.
 
 ## Accuracy
 
