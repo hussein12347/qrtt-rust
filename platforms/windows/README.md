@@ -1,0 +1,30 @@
+# Windows
+
+Package: `bindings/windows/qrtt-windows`
+
+```
+fetch.ps1 then run.bat recitation.mp3 out
+```
+
+Cross-built here with llvm-mingw; not run. The MSVC build is the safer shipping route.
+
+## Status, honestly
+
+DLL and EXE cross-built with llvm-mingw (PE32+ x86-64, all 8 ABI symbols exported) but NOT run: there is no Windows or wine in the build environment. Verify on a Windows machine before shipping.
+
+## The editor UI
+
+`ui/` is the editor front end built for this engine (the same bundle on every
+platform branch). It is a static build, served by any static file server.
+
+Important: the current server implements `GET /health` and `POST /transcribe`
+only. The UI bundle was built against the earlier desktop app and its expected
+endpoints are not part of this server yet, so the UI loads but its editor flow is
+not wired. Restoring those endpoints is outstanding work.
+
+## Accuracy
+
+Identical to the Python reference on x86_64 Linux (17 recordings, 0 diffs). On
+other platforms the pipeline is the same code but the decoder is compiled by a
+different compiler, so decoded PCM can differ in the last bits; no timing
+decision changed in anything measured.
