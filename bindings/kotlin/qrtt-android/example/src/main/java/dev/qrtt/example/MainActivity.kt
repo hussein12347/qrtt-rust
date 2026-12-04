@@ -5,6 +5,8 @@ import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
+import dev.qrtt.QrttData
+import dev.qrtt.QrttData
 import dev.qrtt.QrttEngine
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.GlobalScope
@@ -24,16 +26,17 @@ class MainActivity : AppCompatActivity() {
             addView(status)
         })
 
-        // Copy data/ out of assets on first launch, then point the engine at it.
-        val dataDir = File(filesDir, "data")
-        if (!dataDir.exists()) dataDir.mkdirs()
+        // Copies the data the library ships into filesDir/qrtt/data, once.
+        val dataDir = QrttData.install(this)
+        // The one file the app supplies: the CTC model.
+        val model = File(getExternalFilesDir(null), "zipformer_p_arabic_v3.int8.onnx")
 
         button.setOnClickListener {
             status.text = "Transcribing..."
             GlobalScope.launch {
                 val text = withContext(Dispatchers.IO) {
                     try {
-                        QrttEngine.create(dataDir.absolutePath).use { engine ->
+                        QrttEngine.create(dataDir = dataDir.absolutePath, modelPath = model.absolutePath).use { engine ->
                             val audio = File(getExternalFilesDir(null), "sample.mp3")
                             val out = engine.transcribeFile(audio.absolutePath)
                             val surahs = out.output.getJSONArray("surahs")
