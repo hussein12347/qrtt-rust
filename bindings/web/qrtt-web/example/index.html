@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>qrtt-web example</title>
+    <style>
+      body { font: 15px system-ui, sans-serif; margin: 24px; max-width: 640px; }
+      li { font-variant-numeric: tabular-nums; }
+      #status { color: #555; margin: 12px 0; }
+    </style>
+  </head>
+  <body>
+    <h1>qrtt-web example</h1>
+    <p>Pick a recitation. The page sends it to the local engine server.</p>
+    <input type="file" accept="audio/*" id="file" />
+    <p id="status">Waiting.</p>
+    <ol id="words"></ol>
+
+    <script type="module">
+      import { QrttClient } from '../index.js';
+
+      const client = new QrttClient({ baseUrl: 'http://127.0.0.1:8787' });
+      const status = document.getElementById('status');
+      const list = document.getElementById('words');
+
+      status.textContent = (await client.health())
+        ? 'Engine reachable.'
+        : 'Engine not reachable. Start it with: qrtt_vad --serve --port 8787 --data-dir ./data';
+
+      document.getElementById('file').addEventListener('change', async (e) => {
+        const file = e.target.files[0];
+        if (!file) return;
+        list.innerHTML = '';
+        status.textContent = 'Transcribing...';
+        try {
+          const out = await client.transcribeFile(file);
+          let n = 0;
+          for (const surah of out.artifacts['output.json'].surahs) {
+            for (const ayah of surah.ayahs) {
+              for (const seg of ayah.segments || []) {
+                for (const w of seg.words || []) {
+              const li = document.createElement('li');
+                  li.textContent = `${w.word}  ${w.start.toFixed(3)}s - ${w.end.toFixed(3)}s`;
+                  list.appendChild(li);
+                  n += 1;
+                }
+              }
+            }
+          }
+          status.textContent = `${n} words`;
+        } catch (err) {
+          status.textContent = `Failed: ${err.message}`;
+        }
+      });
+    </script>
+  </body>
+</html>

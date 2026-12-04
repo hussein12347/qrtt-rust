@@ -1,0 +1,18 @@
+{
+  "name": "qrtt-web",
+  "version": "0.1.0",
+  "description": "Client for the Quran Recite2Text Rust engine: word-level timings for a recitation, computed by the native engine on the same machine.",
+  "type": "module",
+  "main": "index.js",
+  "types": "index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "import": "./index.js"
+    }
+  },
+  "files": ["index.js", "index.d.ts", "README.md", "example/"],
+  "keywords": ["quran", "recitation", "timing", "tajweed", "ctc"],
+  "license": "MIT",
+  "engines": { "node": ">=18" }
+}

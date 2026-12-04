@@ -1,0 +1,21 @@
+# build output
+target/
+out/
+*.rlib
+*.rmeta
+
+# models, runtime and data (fetched by fetch.sh, ~120 MB)
+data/
+lib/
+*.onnx
+
+# compiled bindings artifacts
+*.so
+*.dylib
+*.dll
+*.exe
+*.a
+.dart_tool/
+.gradle/
+build/
+node_modules/

@@ -1,0 +1,73 @@
+package dev.qrtt
+
+import com.sun.jna.Library
+import com.sun.jna.Native
+import com.sun.jna.NativeLong
+import com.sun.jna.Pointer
+import org.json.JSONObject
+
+/**
+ * Thin JNA binding over the Rust engine's C ABI. No timing logic lives here: Kotlin
+ * passes audio in and gets JSON back.
+ */
+private interface QrttLibrary : Library {
+    fun qrtt_engine_new(dataDir: String, qiraat: String, blankPenalty: Float, threads: Int): Pointer?
+    fun qrtt_engine_free(engine: Pointer?)
+    fun qrtt_engine_set(engine: Pointer?, key: String, value: String): Int
+    fun qrtt_run_file(engine: Pointer?, audioPath: String): Pointer?
+    fun qrtt_run_pcm(engine: Pointer?, samples: FloatArray, n: NativeLong, sampleRate: Int): Pointer?
+    fun qrtt_string_free(s: Pointer?)
+    fun qrtt_abi_version(): Int
+}
+
+class QrttException(message: String) : Exception(message)
+
+/** The five artifact documents, keyed by file name. */
+class QrttResult(private val artifacts: Map<String, JSONObject>) {
+    operator fun get(name: String): JSONObject? = artifacts[name]
+    val output: JSONObject get() = artifacts.getValue("output.json")
+    val phonemes: JSONObject get() = artifacts.getValue("ctc_aligned_phonemes.json")
+    val raw: JSONObject get() = artifacts.getValue("raw_transcription.json")
+    val recovery: JSONObject get() = artifacts.getValue("recovered_speech.json")
+    val qurancaption: JSONObject get() = artifacts.getValue("qurancaption_segments.json")
+}
+
+class QrttEngine private constructor(private val handle: Pointer) {
+
+    companion object {
+        private val lib: QrttLibrary by lazy { Native.load("qrtt_vad", QrttLibrary::class.java) }
+
+        /**
+         * @param dataDir directory holding `onnx/` and the reference files (the release
+         *   bundle's `data/`, copied into the app's files dir on first launch).
+         */
+        fun create(dataDir: String, qiraat: String = "hafs", blankPenalty: Float = 4.0f, threads: Int = 1): QrttEngine {
+            val abi = lib.qrtt_abi_version()
+            if (abi != 1) throw QrttException("qrtt ABI mismatch: library $abi, binding 1")
+            val h = lib.qrtt_engine_new(dataDir, qiraat, blankPenalty, threads)
+                ?: throw QrttException("qrtt_engine_new returned null")
+            return QrttEngine(h)
+        }
+    }
+
+    /** Transcribes an audio file; Rust decodes mp3/wav/flac/ogg. */
+    fun transcribeFile(path: String): QrttResult = parse(lib.qrtt_run_file(handle, path))
+
+    /** Transcribes mono f32 PCM at 16 kHz. */
+    fun transcribePcm(samples: FloatArray, sampleRate: Int = 16000): QrttResult {
+        require(sampleRate == 16000) { "sampleRate must be 16000" }
+        return parse(lib.qrtt_run_pcm(handle, samples, NativeLong(samples.size.toLong()), sampleRate))
+    }
+
+    private fun parse(ptr: Pointer?): QrttResult {
+        if (ptr == null) throw QrttException("engine returned null")
+        val text = try { ptr.getString(0, "UTF-8") } finally { lib.qrtt_string_free(ptr) }
+        val root = JSONObject(text)
+        if (!root.optBoolean("ok")) throw QrttException(root.optString("error", "unknown error"))
+        val arts = root.getJSONObject("artifacts")
+        val map = arts.keys().asSequence().associateWith { arts.getJSONObject(it) }
+        return QrttResult(map)
+    }
+
+    fun close() = lib.qrtt_engine_free(handle)
+}

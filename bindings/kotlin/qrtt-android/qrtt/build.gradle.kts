@@ -1,0 +1,24 @@
+plugins {
+    id("com.android.library")
+    kotlin("android")
+}
+
+android {
+    namespace = "dev.qrtt"
+    compileSdk = 34
+    defaultConfig {
+        minSdk = 24
+        // Ship one folder per ABI under src/main/jniLibs/<abi>/libqrtt_vad.so
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
+    }
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+    kotlinOptions { jvmTarget = "17" }
+}
+
+dependencies {
+    // JNA is the whole binding layer: it calls the C ABI in libqrtt_vad.so directly.
+    api("net.java.dev.jna:jna:5.14.0@aar")
+}
