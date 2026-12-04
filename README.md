@@ -68,6 +68,18 @@ The server runs the alignment in the same binary (`--worker` child), so there is
 Python in the loop. `--home` is where projects, uploads and exports live and
 `--audio-dir` adds a folder it may read audio from.
 
+
+### Built-in page, no UI folder needed
+
+`--serve` without `--ui-dir` (or with a folder that has no `index.html`) serves a small
+built-in page: drop an audio file on it, it posts to `/transcribe` and shows the word
+timings. The page carries the per-run token itself, so nothing else is needed:
+
+```
+./qrtt_vad --serve --port 8787 --data-dir ./data --home ./qhome
+# open http://127.0.0.1:8787/
+```
+
 ### Security model of the local server
 
 The editor server is meant for one person on their own machine, and it is guarded that way:
