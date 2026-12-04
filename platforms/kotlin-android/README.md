@@ -14,13 +14,23 @@ Package written and reviewed; not built or run here (no Android SDK/NDK in the b
 
 ## The editor UI
 
-`ui/` is the editor front end built for this engine (the same bundle on every
-platform branch). It is a static build, served by any static file server.
+`ui/` is the upstream editor front end, and `web/tauri-shim.js` is injected into its
+`index.html` by the server, so its Tauri `invoke()` calls become HTTP calls to
+`/ipc/<command>`, events arrive over `/poll`, uploads go to `/upload` and audio
+playback streams from `/asset`. Nothing in the UI was rewritten.
 
-Important: the current server implements `GET /health` and `POST /transcribe`
-only. The UI bundle was built against the earlier desktop app and its expected
-endpoints are not part of this server yet, so the UI loads but its editor flow is
-not wired. Restoring those endpoints is outstanding work.
+Run it:
+
+```
+cargo build --release
+./qrtt_vad --serve --port 8787 --data-dir ./data --ui-dir ./ui --home ./qhome
+# open http://127.0.0.1:8787/
+```
+
+Tested end to end on Linux: the page loads, an audio file uploads, `run_align` starts,
+progress events arrive, and the completed result (1 surah, 13 words for the test
+recitation) is delivered to the UI. `get_audio_waveform`, `get_duration`,
+`create_project`, `list_projects` and `is_engine_installed` were exercised too.
 
 ## Accuracy
 
