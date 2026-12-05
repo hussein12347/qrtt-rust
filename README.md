@@ -6,6 +6,23 @@ engine statically and calls the C ABI directly.
 **You supply:** the 72.7 MB CTC model, and a static library built on a Mac. Everything
 else is in the package.
 
+## Get it
+
+```bash
+git clone -b swift https://github.com/hussein12347/qrtt-rust third_party/qrtt-rust
+# or: git submodule add -b swift https://github.com/hussein12347/qrtt-rust third_party/qrtt-rust
+```
+
+```swift
+// Package.swift
+dependencies: [
+    .package(path: "third_party/qrtt-rust/bindings/swift/QrttEngine"),
+]
+```
+
+SwiftPM cannot point a git dependency at a subdirectory of a repository, so clone (or add
+a submodule) and use a path dependency.
+
 ## Quick start
 
 ```swift
