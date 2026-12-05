@@ -27,6 +27,27 @@ void main() {
     }
   });
 
+  test('a model bundled as an asset is copied once and reused', () async {
+    final dir = Directory.systemTemp.createTempSync('qrtt_asset');
+    // The VAD model stands in for the CTC model here: same copy path, 1.3 MB
+    // instead of 72.7 MB.
+    const key = 'assets/models/silero_vad_half.onnx';
+    final first = await QrttData.installModelFromAsset(key, into: dir);
+    expect(await first.exists(), isTrue);
+    final firstLength = await first.length();
+    expect(firstLength, greaterThan(1000000));
+    final marker = File('${dir.path}/.qrtt-model-asset');
+    expect((await marker.readAsString()).trim(), key);
+
+    // Second call must not copy again: touch the file and check it survives.
+    await first.writeAsBytes([1, 2, 3], flush: true);
+    final second = await QrttData.installModelFromAsset(key, into: dir);
+    expect(await second.length(), 3);
+    // A different asset key re-installs.
+    final third = await QrttData.installModelFromAsset('assets/data/onnx/tokens.txt', into: dir);
+    expect(await third.length(), isNot(3));
+  });
+
   test('bundled data + a real model transcribe a file', () {
     final audio = Platform.environment['QRTT_TEST_AUDIO'];
     final model = Platform.environment['QRTT_TEST_MODEL'];

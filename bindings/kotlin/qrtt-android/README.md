@@ -16,6 +16,14 @@ val words = out.output.getJSONArray("surahs")  // surahs -> ayahs -> segments ->
 engine.close()
 ```
 
+If the app ships the model instead of downloading it, copy it out of the app's own
+assets once:
+
+```kotlin
+val model = QrttData.installModelFromAssets(context, "models/zipformer_p_arabic_v3.int8.onnx")
+val engine = QrttEngine.create(dataDir = dataDir.absolutePath, modelPath = model.absolutePath)
+```
+
 Model download link (72.7 MB, the one file you supply):
 
 ```
