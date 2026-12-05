@@ -7,6 +7,16 @@ as a DLL, with a C# example.
 `qrtt_vad.dll`, `qrtt.h`, ONNX Runtime 1.23.2 win-x64, the C++ runtime DLLs the build
 needs, and the 16 MB of reference data.
 
+## Get it
+
+```bat
+git clone -b windows https://github.com/hussein12347/qrtt-rust
+cd qrtt-rust\bindings\windows\qrtt-windows
+```
+
+The clone already carries the exe, the DLLs, ONNX Runtime and the data; `fetch.bat` adds
+the model. The commands below run in that folder.
+
 ## Quick start
 
 ```
