@@ -78,7 +78,7 @@ final engine = await Qrtt.open();     // picks up that file
 | Rust engine (`libqrtt_vad.so` / `qrtt_vad.dll`, and the C++ runtime DLLs on Windows) | 4-6 MB per platform | inside the package |
 | ONNX Runtime 1.23.2 | 22 MB (Linux, Windows) | inside the package; on Android it comes from the `onnxruntime-android` Gradle dependency |
 | Reference data: `ordered_quran_phonemes.json`, `ph_index.npy`, `ref_norm_ph.txt`, `surah_info.json`, `onnx/tokens.txt` | 10.4 MB | inside the package, as Flutter assets, installed once on first run |
-| Silero VAD model (`silero_vad_half.onnx`) | 1.3 MB | inside the package (MIT) |
+| Silero VAD model (`silero_vad_half.onnx`) | 1.3 MB | inside the package (MIT upstream) |
 | CTC model `zipformer_p_arabic_v3.int8.onnx` | 72.7 MB | **you supply it**: download link above, or `QrttModel.download()` |
 
 ## Platform status
@@ -115,20 +115,23 @@ samples can differ in the last bits; no timing decision changed in anything meas
 
 ## Licences
 
-| Piece | Licence | Can this package redistribute it? |
+| Piece | Licence | Redistribution |
 | --- | --- | --- |
-| Engine code (this package, `qrtt_vad`) | MIT | yes |
-| ONNX Runtime | MIT | yes |
-| Silero VAD model | MIT | yes |
-| Reference data (`ordered_quran_phonemes.json`, `ph_index.npy`, `ref_norm_ph.txt`, `surah_info.json`, `tokens.txt`) | the upstream project publishes no licence file | bundled here on the assumption that it is meant to be used; check with the upstream author before publishing on pub.dev |
-| CTC model `zipformer_p_arabic_v3.int8.onnx` | the upstream project publishes no licence file | **not bundled**, which is why the model is a download |
+| Engine code (`qrtt_vad`, this package's Dart layer) | the project covenant, inherited from `QuranReciteToText`: free for all end users, no commercial use, terms pass through to every fork | allowed inside a free, non-commercial app; see `LICENSE` |
+| ONNX Runtime 1.23.2 | MIT | allowed |
+| Silero VAD model | MIT (upstream) | allowed |
+| Reference data (`ordered_quran_phonemes.json`, `ph_index.npy`, `ref_norm_ph.txt`, `surah_info.json`, `tokens.txt`) | comes from `QuranReciteToText`, so it travels under the same covenant | allowed inside a free, non-commercial app |
+| CTC model `zipformer_p_arabic_v3.int8.onnx` | its own project (Quran-Lab, published through `Iam-Muslim/Natlu`) publishes no licence file | **not bundled**; the app supplies it, so the app author takes that decision |
 
-If your app bundles the model as an asset, that is redistribution too: the model's
-upstream project publishes no licence file, so ask its author for permission before
-shipping the file inside an app, or ship it as a download instead.
+What this means in practice for the app author:
 
-If you publish this package, keep those two rows in mind: the upstream repository
-(`Iam-Muslim/QuranReciteToText`) and the model release (`Iam-Muslim/Natlu`) carry no
-licence file, so the safest route is to ask the author for a written permission, or to
-publish the package without the data assets and have the app fetch them the same way it
-fetches the model.
+- A free app, with no ads, no paywall and no in-app purchase, is what the covenant
+  allows, and it covers the data this package ships.
+- A paid app, a subscription, or anything monetised, including ads, is not allowed by
+  the covenant. That is true whether the model is bundled or downloaded.
+- Bundling the 72.7 MB model inside the app is redistribution of a file whose own
+  project states no terms, so ask its author for permission before doing that.
+
+The engine is not MIT and not OSI-licensed: it is the upstream covenant, which is free
+for end users and non-commercial, and passes through to anything built on it. Read
+`LICENSE` before publishing.
