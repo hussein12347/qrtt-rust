@@ -1,81 +1,69 @@
-# qrtt-windows
+# qrtt for Windows (x86_64)
 
-Windows package layout for the Rust engine: CLI, DLL and C header, plus a C# example.
+The Rust engine that turns a recitation into word-level timings. It runs entirely on your
+machine: no Python, no server to install, no internet after the one model download.
+
+## 1. Get the model (once)
+
+Double-click **fetch.bat**. It downloads one file, the CTC model (72.7 MB), into
+`data\onnx\`. Everything else, the reference data, the voice-activity model, ONNX
+Runtime and the engine itself, is already in this folder.
+
+Download link, if you prefer to fetch it yourself and drop it in `data\onnx\`:
 
 ```
-qrtt-windows/
-  bin/            qrtt_vad.exe, qrtt_vad.dll, qrtt.h, data/ (after fetch), lib/onnxruntime.dll
-  run.bat         transcribe one file
-  serve.bat       start the local HTTP server for the web package
-  fetch.ps1       downloads models, data and ONNX Runtime 1.23.2
-  example/        C# console project that calls the DLL
+https://github.com/Iam-Muslim/Natlu/releases/download/models-latest/zipformer_p_arabic_v3.int8.onnx
 ```
 
-## Quick start
+## 2. Run it
 
-```bat
-fetch.ps1
+Double-click **serve.bat**. It starts the engine on 127.0.0.1 and opens
+http://127.0.0.1:8787/ in your browser. Drop an audio file on the page (mp3, wav, flac,
+ogg) and the word timings appear with start and end times.
+
+Or use the command line:
+
+```
 run.bat recitation.mp3 out
 ```
 
-`run.bat` sets `ORT_DYLIB_PATH` to `lib\onnxruntime.dll` and calls:
+which writes the five JSON artifacts into `out\` (`output.json` holds the words).
 
-```
-qrtt_vad.exe --audio recitation.mp3 --export-dir out --data-dir data
-```
+## What is in this folder
 
-The five JSON artifacts land in `out\`. To serve a web page or the Flutter app:
-
-```bat
-serve.bat
-:: listening on http://127.0.0.1:8787
-```
-
-## Using the DLL from C#
-
-```csharp
-using System.Runtime.InteropServices;
-
-[DllImport("qrtt_vad", CallingConvention = CallingConvention.Cdecl)]
-static extern IntPtr qrtt_engine_new(string dataDir, string qiraat, float blankPenalty, int threads);
-
-[DllImport("qrtt_vad", CallingConvention = CallingConvention.Cdecl)]
-static extern IntPtr qrtt_run_file(IntPtr engine, string audioPath);
-
-[DllImport("qrtt_vad", CallingConvention = CallingConvention.Cdecl)]
-static extern void qrtt_string_free(IntPtr s);
-```
-
-The returned pointer is a JSON string:
-
-```json
-{"ok":true,"artifacts":{"output.json":{...},"ctc_aligned_phonemes.json":{...},...}}
-```
-
-Release it with `qrtt_string_free`. See `example/QrttExample/Program.cs` for a full
-console app (`dotnet run -- <data dir> <audio file>`).
-
-## Building the Windows binaries
-
-MSVC toolchain:
-
-```
-cargo build --release --target x86_64-pc-windows-msvc
-```
-
-The C decoder compiles with `cl.exe` on that target. Bit-exactness with the Python
-reference is only claimed for the GCC 14.2 x86_64 Linux build: on Windows the decoder
-rounds floats slightly differently, so decoded PCM can differ in the last bits. Timing
-decisions were unaffected in everything measured so far.
-
-ONNX Runtime: download the 1.23.2 win-x64 release and put `onnxruntime.dll` in `lib\`.
-
-## What ships
-
-| File | Role |
+| File | What it is |
 | --- | --- |
-| `qrtt_vad.exe` | CLI (`--audio`, `--export-dir`, `--serve`, `--worker`) |
-| `qrtt_vad.dll` | C ABI for C#, C++, Flutter Windows |
-| `qrtt.h` | C header for the DLL |
-| `data/` | models and reference JSON (fetched, ~96 MB) |
-| `lib/onnxruntime.dll` | ONNX Runtime 1.23.2 (fetched) |
+| `qrtt_vad.exe` | the engine: CLI (`--audio`, `--export-dir`) and local server (`--serve`) |
+| `qrtt_vad.dll` | the same engine as a C library for C#, C++ or Flutter (`qrtt.h` is the header) |
+| `onnxruntime.dll` | ONNX Runtime 1.23.2, win-x64, the version the engine is built against |
+| `libc++.dll`, `libunwind.dll` | C++ runtime the build needs; keep them next to the exe |
+| `data\` | reference tables, `tokens.txt`, the Silero VAD model and the qiraat mappings (16 MB) |
+| `data\onnx\zipformer_p_arabic_v3.int8.onnx` | the CTC model, added by fetch.bat |
+| `fetch.bat` / `fetch.ps1` | downloads the CTC model only |
+| `serve.bat` / `run.bat` | start the local page / transcribe one file |
+| `open.bat` | waits a moment, then opens the page (serve.bat calls it) |
+| `example\` | a C# console app that calls `qrtt_vad.dll` directly: `dotnet run -- ..\data recitation.mp3` |
+
+## Security
+
+The local server binds 127.0.0.1 only, refuses requests from other origins, needs a
+per-run token (the built-in page carries it automatically) and only reads files under
+`data\`, `qhome\` and the folders you pass it. It is not reachable from your network.
+
+## Status, plainly
+
+These binaries were cross-compiled from Linux with llvm-mingw (clang + UCRT). They link
+and export the full C API, but **they have not been run on Windows** - there is no
+Windows machine in the build environment. If Windows shows a missing-DLL error, it will
+name the DLL; all of them are in this folder. The Linux build of the same code is the one
+that was run and verified against the Python reference (17 recordings, 0 differences).
+
+Expected accuracy on Windows: the pipeline is identical, but the audio decoder is
+compiled by a different compiler than the Linux build, so decoded samples can differ in
+the last bits. In everything measured that never changed a timing decision.
+
+## Licences
+
+Engine code MIT, ONNX Runtime MIT, Silero VAD MIT. The CTC model and the reference data
+come from `Iam-Muslim/QuranReciteToText` and `Iam-Muslim/Natlu`, which publish no licence
+file; the model is a download rather than something bundled here for that reason.
