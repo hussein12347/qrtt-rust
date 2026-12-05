@@ -60,6 +60,8 @@ built and tested.
 
 ## Licences
 
-Engine MIT, ONNX Runtime MIT, Silero VAD MIT. The CTC model and the reference data come
-from `Iam-Muslim/QuranReciteToText` and `Iam-Muslim/Natlu`, which publish no licence
-file; the model is not bundled for that reason.
+The engine carries the upstream `QuranReciteToText` covenant: free for all end users, no
+commercial use, terms pass through to derivatives. It is not an OSI licence. ONNX Runtime
+and the Silero VAD model are MIT. The reference data comes from `QuranReciteToText` and
+travels under the same covenant; the CTC model belongs to its own project and is not
+bundled.
