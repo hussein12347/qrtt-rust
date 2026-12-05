@@ -1,37 +1,37 @@
-# qrtt-rust
+# qrtt-rust for Android (Kotlin)
 
-Word-level timing for Quran recitations, in Rust. Give it a recitation and it returns the
-surah, ayah, word and phoneme timings as JSON. It is a port of the Python pipeline in
-[QuranReciteToText](https://github.com/Iam-Muslim/QuranReciteToText) and reproduces its
-output: 17 recordings, zero differences, on x86_64 Linux.
+The Android library for the Rust engine, in `bindings/kotlin/qrtt-android`. Kotlin loads
+`libqrtt_vad.so` through JNA, passes audio in, and parses the JSON that comes back.
 
-It ships as one engine with thin packages for every platform. Each package carries the
-engine, ONNX Runtime, the reference data and the VAD model, so the only file an app
-supplies is the 72.7 MB CTC model.
+**You supply:** the 72.7 MB CTC model. **The library ships:** `libqrtt_vad.so` for
+arm64-v8a, armeabi-v7a and x86_64 with `libc++_shared.so`, the 16 MB of reference data as
+AAR assets, and the Silero VAD model.
 
-| Platform | Package | Status |
-| --- | --- | --- |
-| Linux x86_64 | `bindings/include`, the CLI and shared library | built, run, verified |
-| Flutter | `bindings/flutter/qrtt` | built and tested on Linux; Android and Windows binaries cross-built |
-| Android (Kotlin) | `bindings/kotlin/qrtt-android` | written; native libraries built, module not compiled |
-| Windows x86_64 | `bindings/windows/qrtt-windows` | cross-built and import-checked, not run |
-| Swift (iOS, macOS) | `bindings/swift/QrttEngine` | source and instructions, never compiled |
-| Web | `bindings/web/qrtt-web` | npm client tested against the local server |
+## Quick start
 
+```kotlin
+val dataDir = QrttData.install(context)                       // once, copies the assets
 
-## Building the engine from source
+// the model as an asset of your app, or a file you already have
+val model = QrttData.installModelFromAssets(context, "models/zipformer_p_arabic_v3.int8.onnx")
+val engine = QrttEngine.create(dataDir = dataDir.absolutePath, modelPath = model.absolutePath)
 
-```
-cargo build --release                 # target/release/qrtt_vad
-./scripts/fetch-data.sh               # data, models and ONNX Runtime 1.23.2 (~120 MB)
-./scripts/run.sh --audio recitation.mp3 --export-dir out
+val out = engine.transcribeFile(audioPath)
+val surahs = out.output.getJSONArray("surahs")                // surahs -> ayahs -> segments -> words
+engine.close()
 ```
 
-`scripts/run.sh` sets `ORT_DYLIB_PATH` and `ONNX_NUM_THREADS` for you, and runs
-`fetch-data.sh` if anything is missing.
+ONNX Runtime comes from `com.microsoft.onnxruntime:onnxruntime-android:1.23.2`.
+
+## Status
+
+Written and reviewed here; the native libraries were built with NDK r27c and export all
+eight C symbols, but the module has not been compiled with Gradle and has not run on a
+device: the build environment has no Android SDK. The Flutter package wraps the same
+libraries and is the one that was built and tested.
 
 
-## The engine
+## The engine it wraps
 
 One Rust binary, `qrtt_vad`, holds the whole pipeline:
 
@@ -57,36 +57,6 @@ Every language binding calls the same C ABI, so nothing is reimplemented per pla
 
 `bindings/include/qrtt.h` is the header. Audio decoding (mp3, wav, flac, ogg) happens
 inside the engine, so no platform media plugin is needed.
-
-
-## The local server
-
-`--serve` starts an HTTP server on `127.0.0.1` for the editor UI and for clients that
-prefer HTTP to FFI. Without `--ui-dir` it serves a small built-in page: drop an audio
-file on it and the word timings appear.
-
-```
-./qrtt_vad --serve --port 8787 --data-dir ./data --home ./qhome
-# open http://127.0.0.1:8787/
-```
-
-| Route | Purpose |
-| --- | --- |
-| `GET /` | the editor UI with the Tauri shim injected, or the built-in page |
-| `POST /ipc/<command>` | the editor commands: `run_align`, `get_audio_waveform`, `get_duration`, `list_projects`, `save_project`, `create_project`, `scan_audio_dir`, ... |
-| `GET /poll?since=N` | progress, complete and error events |
-| `POST /upload?name=X` | upload audio, returns its path |
-| `GET /asset?path=P` | local audio with HTTP Range support |
-| `POST /transcribe` | audio bytes (or `?pcm=1` f32le 16 kHz) -> artifacts |
-| `GET /health` | `{"ok":true,"version":"0.1.0"}`, no token needed |
-
-It is locked to one person's machine: `127.0.0.1` only, a per-run token on every data
-route (the served page carries it), foreign origins refused, no wildcard CORS, and file
-access confined to `--home` and `--audio-dir`. A guardrail test covers the refusals: no
-token 401, wrong token 401, foreign origin 403, `/etc/passwd` and `../../etc/passwd` 403,
-traversal in `delete_project` refused, while the authenticated flow still completes an
-alignment.
-
 
 ## Accuracy
 
@@ -136,23 +106,6 @@ https://github.com/Iam-Muslim/Natlu/releases/download/models-latest/zipformer_p_
 
 A package that ships the model too is possible: the Flutter package can take it as an
 app asset, and the standalone bundles just need it dropped into `data/onnx/`.
-
-
-## Repository layout
-
-```
-src/run.rs          CLI                 src/ffi.rs        C ABI
-src/pipeline.rs     pipeline            src/serve.rs      HTTP server
-src/vad.rs          Silero VAD          src/models.rs     JSON artifacts
-src/transcriber.rs  fbank + CTC         src/aligner/      CTC alignment
-src/matching/       word matching       csrc/             miniaudio + pocketfft
-bindings/           one package per platform
-harness/            the Python-vs-Rust comparison harness
-docs/               verification notes
-scripts/            fetch-data.sh, run.sh
-```
-
-`STRUCTURE.md` maps every Rust file to its Python counterpart.
 
 
 ## Licence
