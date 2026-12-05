@@ -6,6 +6,16 @@ comparison was made against.
 **You supply:** the 72.7 MB CTC model. **The bundle ships:** `qrtt_vad`,
 `libqrtt_vad.so`, ONNX Runtime 1.23.2, and the 16 MB of reference data.
 
+## Get it
+
+```bash
+git clone -b linux https://github.com/hussein12347/qrtt-rust
+cd qrtt-rust
+```
+
+Nothing else to install: `scripts/fetch-data.sh` downloads the data, the VAD model, the
+CTC model and ONNX Runtime, and the engine builds with `cargo build --release`.
+
 ## Quick start
 
 From a source checkout:
