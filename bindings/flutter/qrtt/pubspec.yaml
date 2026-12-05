@@ -2,7 +2,7 @@ name: qrtt
 description: Word-level timings for Quran recitations, from the Rust engine. The
   engine, its reference data and the VAD model are bundled; you only point it at
   the CTC model file.
-version: 0.2.1
+version: 0.2.2
 repository: https://github.com/hussein12347/qrtt-rust
 issue_tracker: https://github.com/hussein12347/qrtt-rust/issues
 
