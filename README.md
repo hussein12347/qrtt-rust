@@ -50,6 +50,10 @@ against a local clone of the branch: `flutter pub get`, then a test that transcr
 real recitation through the package (13 words, first word 2.665 s - 3.785 s, the
 reference values).
 
+The repository has to be public for the dependency to resolve on someone else's
+machine: a private one needs credentials in the URL, which is not something to put in a
+`pubspec.yaml` that gets committed.
+
 ### Android (Kotlin)
 
 ```bash
