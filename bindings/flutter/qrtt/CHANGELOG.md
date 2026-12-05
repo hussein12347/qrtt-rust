@@ -1,3 +1,10 @@
+## 0.2.2
+
+- Licence corrected. The engine is not MIT: it carries the upstream QuranReciteToText
+  covenant, which is free for all end users, forbids commercial use and passes through to
+  every derivative. `LICENSE` and the README's licence table now say that, and they are
+  explicit about what it means for an app that bundles or downloads the model.
+
 ## 0.2.1
 
 - `Qrtt.open(modelAsset: ...)`: an app can bundle the CTC model as one of its own
