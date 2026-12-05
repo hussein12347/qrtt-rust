@@ -3,6 +3,37 @@
 Android library for the Rust engine. Kotlin holds no timing logic: it loads
 `libqrtt_vad.so` through JNA, passes audio in, and parses the JSON the engine returns.
 
+## Install from GitHub
+
+There is nothing to publish: clone the branch and let Gradle include the module.
+
+```bash
+git clone -b kotlin-android https://github.com/hussein12347/qrtt-rust third_party/qrtt-rust
+# or, to pin it to the app's history:
+# git submodule add -b kotlin-android https://github.com/hussein12347/qrtt-rust third_party/qrtt-rust
+```
+
+```kotlin
+// settings.gradle.kts
+includeBuild("third_party/qrtt-rust/bindings/kotlin/qrtt-android")
+```
+
+```kotlin
+// app/build.gradle.kts
+dependencies {
+    implementation("dev.qrtt:qrtt")
+}
+```
+
+Gradle resolves the module, its plugin versions and its dependencies from the clone. The
+module already contains the prebuilt `libqrtt_vad.so` for arm64-v8a, armeabi-v7a and
+x86_64 plus the 16 MB of data, so the app needs no NDK and no extra download beyond the
+CTC model. You need JDK 17 and Android SDK 34, as for any Android build.
+
+Honest status: this route has **not** been run here, because this machine has no Android
+SDK or Gradle. The module was written and reviewed and its native libraries were built
+and symbol-checked, but no Gradle build of it has happened yet.
+
 ## Use it
 
 ```kotlin
