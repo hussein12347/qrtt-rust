@@ -3,19 +3,25 @@ target/
 out/
 *.rlib
 *.rmeta
-
-# models, runtime and data (fetched by fetch.sh, ~120 MB)
-data/
-lib/
-*.onnx
-
-# compiled bindings artifacts
 *.so
 *.dylib
 *.dll
 *.exe
 *.a
+*.onnx
 .dart_tool/
 .gradle/
 build/
 node_modules/
+
+# fetched data and runtime for running from source (scripts/fetch-data.sh);
+# root only, so a package's own lib/ and data/ folders are not affected
+/data/
+/lib/
+
+# packages ship prebuilt binaries and data on purpose
+!bindings/flutter/qrtt/native/**
+!bindings/flutter/qrtt/assets/**
+!bindings/flutter/qrtt/android/src/main/jniLibs/**
+!bindings/windows/qrtt-windows/bin/**
+!bindings/windows/qrtt-windows/data/**
