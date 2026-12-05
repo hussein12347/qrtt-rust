@@ -1,23 +1,21 @@
-MIT License
+Dedicated for the sake of Allah alone (لوجه الله تعالى).
 
-Copyright (c) 2026 Hussein Khaled
+This Rust engine is a derivative of the QuranReciteToText project
+(https://github.com/Iam-Muslim/QuranReciteToText) and inherits its covenant. The
+upstream licence is not an OSI licence: it is a set of conditions that pass through to
+every fork and derivative work. By using, modifying or distributing this code you agree
+to all of them.
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+1. 100% free to end users. You may use, study and redistribute this software, or its
+   logic, only in applications and services that are completely free of charge to all
+   end users, forever.
+2. No commercialisation or profit. You may not sell this software, put it behind a
+   paywall, subscription or in-app purchase, charge download fees, monetise it with
+   ads, or extract any financial revenue from this codebase, its models or its output.
+3. Pass-through. These terms are immutable and apply to every fork, derivative work and
+   redistributed component.
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
+Alhamdulillah. Guidance and success are from Allah alone.
 
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-
-The bundled third-party pieces keep their own licences; see README.md.
+The acoustic model (zipformer_p-arabic-v3, from Quran-Lab) and the Silero VAD model
+carry their own upstream terms and are downloaded, not redistributed here.
