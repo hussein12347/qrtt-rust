@@ -30,6 +30,10 @@ package, installs the bundled data from the package's own assets and transcribes
 recitation, 13 words with the reference timings (first word 2.665 s - 3.785 s, last
 22.290 s - 23.145 s).
 
+The repository has to be public for the dependency to resolve on someone else's
+machine: a private one needs credentials in the URL, which is not something to put in a
+`pubspec.yaml` that gets committed.
+
 ```dart
 import 'package:qrtt/qrtt.dart';
 
