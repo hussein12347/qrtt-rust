@@ -7,6 +7,16 @@ machine.
 **You supply:** the 72.7 MB CTC model to the server. **The bundle ships:** the engine, the
 reference data, the Silero VAD model and ONNX Runtime.
 
+## Get it
+
+```bash
+git clone -b web https://github.com/hussein12347/qrtt-rust
+npm install ./qrtt-rust/bindings/web/qrtt-web
+```
+
+The client talks to the server from the same clone: `./scripts/fetch-data.sh` once, then
+`./scripts/run.sh --serve`.
+
 ## Quick start
 
 ```
