@@ -1,0 +1,6 @@
+# JitPack builds the Android library from this repository.
+# Push a tag (for example v0.2.2) and JitPack publishes dev.qrtt:qrtt-android:<tag>.
+jdk:
+  - openjdk17
+install:
+  - ./gradlew :qrtt:assembleRelease -p bindings/kotlin/qrtt-android
