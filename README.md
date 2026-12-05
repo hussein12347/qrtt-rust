@@ -19,6 +19,81 @@ supplies is the 72.7 MB CTC model.
 | Web | `bindings/web/qrtt-web` | npm client tested against the local server |
 
 
+## Install from GitHub
+
+Every package installs straight from this repository. Nothing to download by hand, no
+build step, no separate zip: each route is a `git` reference or a clone.
+
+| Target | Route |
+| --- | --- |
+| Flutter app | git dependency on the `flutter` branch |
+| Android app (Kotlin) | `includeBuild` the Kotlin module from a clone |
+| Windows app | clone the `windows` branch, `fetch.bat`, `open.bat` |
+| Linux / server | clone the `linux` branch, `scripts/fetch-data.sh`, `scripts/run.sh` |
+| Swift package | clone, then `.package(path:)` at `bindings/swift/QrttEngine` |
+| Web / npm client | clone, then `npm install ./bindings/web/qrtt-web` |
+
+### Flutter
+
+```yaml
+dependencies:
+  qrtt:
+    git:
+      url: https://github.com/hussein12347/qrtt-rust.git
+      path: bindings/flutter/qrtt
+      ref: flutter            # pin a tag instead: ref: flutter-v0.2.2
+```
+
+`flutter pub get` clones the branch and resolves the package with its engine, ONNX
+Runtime and data already inside. Tested end to end from a clean `flutter create` project
+against a local clone of the branch: `flutter pub get`, then a test that transcribes a
+real recitation through the package (13 words, first word 2.665 s - 3.785 s, the
+reference values).
+
+### Android (Kotlin)
+
+```bash
+git clone -b kotlin-android https://github.com/hussein12347/qrtt-rust third_party/qrtt-rust
+```
+
+```kotlin
+// settings.gradle.kts
+includeBuild("third_party/qrtt-rust/bindings/kotlin/qrtt-android")
+```
+
+```kotlin
+// app/build.gradle.kts
+implementation("dev.qrtt:qrtt")
+```
+
+Gradle resolves the module and its plugin versions itself; there is nothing to publish
+and no build server involved. The module carries the prebuilt `.so` for arm64-v8a,
+armeabi-v7a and x86_64 and the 16 MB of data, so no NDK is needed to use it. Publishing
+an AAR (JitPack, Maven Central) is not set up yet.
+
+### Windows
+
+```bat
+git clone -b windows https://github.com/hussein12347/qrtt-rust
+cd qrtt-rust\bindings\windows\qrtt-windows
+fetch.bat
+open.bat
+```
+
+`fetch.bat` downloads the CTC model once into `data\onnx`. The clone already carries the
+exe, the DLLs, ONNX Runtime and the data.
+
+### Linux
+
+```bash
+git clone -b linux https://github.com/hussein12347/qrtt-rust
+cd qrtt-rust
+./scripts/fetch-data.sh          # data, VAD model, CTC model, ONNX Runtime (~120 MB)
+./scripts/run.sh --audio recitation.mp3 --export-dir out
+```
+
+Or build the engine yourself on any platform with `cargo build --release`.
+
 ## Building the engine from source
 
 ```
@@ -123,6 +198,9 @@ package, its example and the editor UI:
 ```
 git clone -b flutter https://github.com/hussein12347/qrtt-rust
 ```
+
+A Flutter app does not need to clone anything: the git dependency above is enough. See
+[Install from GitHub](#install-from-github).
 
 ## The model
 
