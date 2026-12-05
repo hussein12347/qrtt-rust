@@ -3,6 +3,8 @@ plugins {
     kotlin("android")
 }
 
+group = "dev.qrtt"
+
 android {
     namespace = "dev.qrtt"
     compileSdk = 34
