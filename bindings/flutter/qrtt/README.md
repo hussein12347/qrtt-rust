@@ -23,7 +23,47 @@ engine.close();
 ```
 
 `Qrtt.open()` installs the bundled data into the app's support directory on first call
-(about 12 MB, once per install). Leave `modelPath` out and it looks in
+(about 12 MB, once per install).
+
+## Three ways to give the app the model
+
+Pick one, depending on how the app is meant to get the 72.7 MB CTC model.
+
+**1. The app bundles it as an asset** (no download at all). Put the file in the app's
+own assets, declare it in the app's `pubspec.yaml`, and pass the asset key:
+
+```yaml
+flutter:
+  assets:
+    - assets/models/zipformer_p_arabic_v3.int8.onnx
+```
+
+```dart
+final engine = await Qrtt.open(
+  modelAsset: 'assets/models/zipformer_p_arabic_v3.int8.onnx',
+  onModelProgress: (received, total) => print('$received / $total'),
+);
+```
+
+The package copies the asset into `<app support>/qrtt/models/` on first launch and
+records which asset it was, so later launches reuse the file. Flutter reads an asset
+whole, so that one copy peaks at about the model's size in RAM (roughly 80 MB for the
+72.7 MB model); it happens once per install.
+
+**2. The app downloads it** (small install, needs a network once):
+
+```dart
+final file = await QrttModel.download(onProgress: (received, total) => ...);
+final engine = await Qrtt.open(modelPath: file.path);
+```
+
+**3. The app already has the file** (picked by the user, shared, copied by native code):
+
+```dart
+final engine = await Qrtt.open(modelPath: '/path/to/zipformer_p_arabic_v3.int8.onnx');
+```
+
+All three end up at the same engine call. Leave everything out and `Qrtt.open()` looks in
 `<app support>/qrtt/models/`, which is where `QrttModel.download()` puts the file:
 
 ```dart
@@ -82,6 +122,10 @@ samples can differ in the last bits; no timing decision changed in anything meas
 | Silero VAD model | MIT | yes |
 | Reference data (`ordered_quran_phonemes.json`, `ph_index.npy`, `ref_norm_ph.txt`, `surah_info.json`, `tokens.txt`) | the upstream project publishes no licence file | bundled here on the assumption that it is meant to be used; check with the upstream author before publishing on pub.dev |
 | CTC model `zipformer_p_arabic_v3.int8.onnx` | the upstream project publishes no licence file | **not bundled**, which is why the model is a download |
+
+If your app bundles the model as an asset, that is redistribution too: the model's
+upstream project publishes no licence file, so ask its author for permission before
+shipping the file inside an app, or ship it as a download instead.
 
 If you publish this package, keep those two rows in mind: the upstream repository
 (`Iam-Muslim/QuranReciteToText`) and the model release (`Iam-Muslim/Natlu`) carry no

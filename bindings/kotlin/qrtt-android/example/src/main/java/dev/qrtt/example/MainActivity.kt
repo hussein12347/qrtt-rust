@@ -7,6 +7,7 @@ import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import dev.qrtt.QrttData
 import dev.qrtt.QrttData
+import dev.qrtt.QrttData
 import dev.qrtt.QrttEngine
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.GlobalScope

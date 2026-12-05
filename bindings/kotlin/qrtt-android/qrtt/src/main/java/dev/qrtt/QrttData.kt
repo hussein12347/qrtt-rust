@@ -20,6 +20,32 @@ object QrttData {
         return into
     }
 
+    /**
+     * Copies a model the app bundles as an asset into [into] (default
+     * `filesDir/qrtt/models`) once, and returns the file. Use this when the app ships
+     * the CTC model inside its own assets instead of downloading it.
+     *
+     * The copy is streamed in 64 KB chunks, so a 72.7 MB model does not have to fit
+     * in memory. A marker file records which asset was installed, so later launches
+     * reuse the file.
+     */
+    fun installModelFromAssets(
+        context: Context,
+        assetPath: String,
+        into: File = File(context.filesDir, "qrtt/models"),
+        fileName: String = "zipformer_p_arabic_v3.int8.onnx",
+    ): File {
+        val target = File(into, fileName)
+        val marker = File(into, ".qrtt-model-asset")
+        if (target.isFile && marker.isFile && marker.readText().trim() == assetPath) return target
+        into.mkdirs()
+        context.assets.open(assetPath).use { input ->
+            target.outputStream().use { output -> input.copyTo(output, 64 * 1024) }
+        }
+        marker.writeText(assetPath)
+        return target
+    }
+
     private fun copyDir(context: Context, assetPath: String, target: File) {
         val children = context.assets.list(assetPath) ?: emptyArray()
         if (children.isEmpty()) {
