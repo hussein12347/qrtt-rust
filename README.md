@@ -13,8 +13,22 @@ the Silero VAD model as assets.
 ```yaml
 dependencies:
   qrtt:
-    path: ../qrtt
+    git:
+      url: https://github.com/hussein12347/qrtt-rust.git
+      path: bindings/flutter/qrtt
+      ref: flutter              # or pin a tag: ref: flutter-v0.2.2
 ```
+
+That is the whole install. `flutter pub get` clones the branch and resolves the package
+with the engine, ONNX Runtime and the reference data already inside it: no zip to
+unpack, no library to copy, no extra dependency. Working from a local checkout instead?
+Use `path: ../qrtt`.
+
+The install path was tested here from a clean `flutter create` project against a local
+clone of this branch: `flutter pub get`, then a test that opens the engine through the
+package, installs the bundled data from the package's own assets and transcribes a real
+recitation, 13 words with the reference timings (first word 2.665 s - 3.785 s, last
+22.290 s - 23.145 s).
 
 ```dart
 import 'package:qrtt/qrtt.dart';
