@@ -1,3 +1,12 @@
+## 0.2.1
+
+- `Qrtt.open(modelAsset: ...)`: an app can bundle the CTC model as one of its own
+  assets and the package copies it into the support directory once, so there is no
+  download at all. `QrttData.installModelFromAsset` is the underlying call.
+- Fixed the bundled data assets being looked up as `assets/...` instead of
+  `packages/qrtt/assets/...`, which broke `Qrtt.open()` inside a host app. Both forms
+  are tried now.
+
 ## 0.2.0
 
 - Bundles the engine for Android, Windows x64 and Linux x64, the reference data
