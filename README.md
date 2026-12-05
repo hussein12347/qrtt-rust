@@ -1,37 +1,30 @@
-# qrtt-rust
+# qrtt-rust for Windows
 
-Word-level timing for Quran recitations, in Rust. Give it a recitation and it returns the
-surah, ayah, word and phoneme timings as JSON. It is a port of the Python pipeline in
-[QuranReciteToText](https://github.com/Iam-Muslim/QuranReciteToText) and reproduces its
-output: 17 recordings, zero differences, on x86_64 Linux.
+The Windows x86_64 package, in `bindings/windows/qrtt-windows`: the engine as an exe and
+as a DLL, with a C# example.
 
-It ships as one engine with thin packages for every platform. Each package carries the
-engine, ONNX Runtime, the reference data and the VAD model, so the only file an app
-supplies is the 72.7 MB CTC model.
+**You supply:** the 72.7 MB CTC model. **The package ships:** `qrtt_vad.exe`,
+`qrtt_vad.dll`, `qrtt.h`, ONNX Runtime 1.23.2 win-x64, the C++ runtime DLLs the build
+needs, and the 16 MB of reference data.
 
-| Platform | Package | Status |
-| --- | --- | --- |
-| Linux x86_64 | `bindings/include`, the CLI and shared library | built, run, verified |
-| Flutter | `bindings/flutter/qrtt` | built and tested on Linux; Android and Windows binaries cross-built |
-| Android (Kotlin) | `bindings/kotlin/qrtt-android` | written; native libraries built, module not compiled |
-| Windows x86_64 | `bindings/windows/qrtt-windows` | cross-built and import-checked, not run |
-| Swift (iOS, macOS) | `bindings/swift/QrttEngine` | source and instructions, never compiled |
-| Web | `bindings/web/qrtt-web` | npm client tested against the local server |
-
-
-## Building the engine from source
+## Quick start
 
 ```
-cargo build --release                 # target/release/qrtt_vad
-./scripts/fetch-data.sh               # data, models and ONNX Runtime 1.23.2 (~120 MB)
-./scripts/run.sh --audio recitation.mp3 --export-dir out
+fetch.bat                 :: downloads the CTC model once
+serve.bat                 :: engine + built-in page on http://127.0.0.1:8787/
+run.bat recitation.mp3 out
 ```
 
-`scripts/run.sh` sets `ORT_DYLIB_PATH` and `ONNX_NUM_THREADS` for you, and runs
-`fetch-data.sh` if anything is missing.
+## Status
+
+Cross-built from Linux with llvm-mingw (clang + UCRT). Every binary is PE32+ x86-64, the
+imports are system DLLs plus the two runtime DLLs that ship in the folder, and the DLL
+exports all eight C symbols. **It has not been run on Windows**: there is no Windows
+machine and no wine in the build environment. The Linux build of the same source is the
+one that was verified.
 
 
-## The engine
+## The engine it wraps
 
 One Rust binary, `qrtt_vad`, holds the whole pipeline:
 
@@ -57,7 +50,6 @@ Every language binding calls the same C ABI, so nothing is reimplemented per pla
 
 `bindings/include/qrtt.h` is the header. Audio decoding (mp3, wav, flac, ogg) happens
 inside the engine, so no platform media plugin is needed.
-
 
 ## The local server
 
@@ -136,23 +128,6 @@ https://github.com/Iam-Muslim/Natlu/releases/download/models-latest/zipformer_p_
 
 A package that ships the model too is possible: the Flutter package can take it as an
 app asset, and the standalone bundles just need it dropped into `data/onnx/`.
-
-
-## Repository layout
-
-```
-src/run.rs          CLI                 src/ffi.rs        C ABI
-src/pipeline.rs     pipeline            src/serve.rs      HTTP server
-src/vad.rs          Silero VAD          src/models.rs     JSON artifacts
-src/transcriber.rs  fbank + CTC         src/aligner/      CTC alignment
-src/matching/       word matching       csrc/             miniaudio + pocketfft
-bindings/           one package per platform
-harness/            the Python-vs-Rust comparison harness
-docs/               verification notes
-scripts/            fetch-data.sh, run.sh
-```
-
-`STRUCTURE.md` maps every Rust file to its Python counterpart.
 
 
 ## Licence
