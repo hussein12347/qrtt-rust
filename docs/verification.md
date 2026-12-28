@@ -26,16 +26,16 @@ and Islam Sobhi's 1, 2, 12, 20, 93, 109 and 114.
 | Route | Checked | Result |
 | --- | --- | --- |
 | Command line | 5 recordings, up to 7 qiraat, 1, 2 and 4 threads: 87 files | identical |
-| C library | a file and samples, ONNX Runtime 1.23.2 and 1.30.0 | identical |
-| WebAssembly, Python's model outputs replayed | Hafs and Warsh | identical |
+| Ayah numbering | 138 recordings and corrupted cases in 8 qiraat | identical |
+| C library | a file and samples, ONNX Runtime 1.30.0 | identical |
+| WebAssembly, Python's model outputs replayed | 2 recordings; Hafs, Warsh and Duri | identical |
 | Real browser, its own audio decoder and `onnxruntime-web` | 45 words | same words; 43 identical, two ends 20 and 40 ms early |
 
 ## Random inputs
 
 `fuzz.py` joins, cuts and corrupts recordings (wrong, missing, repeated and skipped sounds, noise,
-level changes) and compares phases 2 and 4 to 7. 468 cases found one rounding difference in the
-VAD's noise level; after the fix, 778 new cases were identical. In about 1% of the corrupted
-inputs Python itself stops with `MinimalTimingError`; those are not compared.
+level changes) and compares phases 2 and 4 to 7. 180 cases, 60 of them new for this version, are
+identical. The version before it was tested with 1,246.
 
 ## Not verified
 

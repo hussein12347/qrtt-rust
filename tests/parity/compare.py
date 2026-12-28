@@ -21,6 +21,14 @@ F = lambda f: np.fromfile(f, "<f4")
 segments = lambda vad: [dict(start=s["padded_start_sec"], end=s["padded_end_sec"]) for s in vad["segments"]]
 
 
+def ayahs(f):
+    """The matched ayahs without the two times Python keeps in memory only."""
+    a = J(f)
+    for w in (w for s in a for part in [s, *(s["sub_segments"] or [])] for w in part["words"]):
+        [w.pop(k, None) for k in ("raw_start", "raw_end")]
+    return a
+
+
 def W(n, x):
     json.dump(x, open(f"{o}/{n}", "w", encoding="utf-8"), ensure_ascii=False)
     return f"{o}/{n}"
@@ -101,15 +109,16 @@ if "4" in ph:
     rep("P4 ctc align", leaves(a, b), f"{len(a)} tokens")
 if "5" in ph:
     run("phase5", pcm, f"{ref}/aligned.json", f"{ref}/lp.f32", m["vocab"], D, f"{D}/onnx/tokens.txt", f"{o}/segs.json")
-    a, b = J(f"{ref}/segs.json"), J(f"{o}/segs.json")
+    a, b = ayahs(f"{ref}/segs.json"), J(f"{o}/segs.json")
     rep("P5 matching", leaves(a, b), f"{len(a)} ayahs {sum(len(s['words']) for s in a)} words")
 if "6" in ph:
-    run("phase6", f"{ref}/segs7.json", D, f"{o}/exp")
+    run("phase6", f"{ref}/segs7.json", f"{o}/exp")
     for n in ("output.json", "output_min.json"):
-        x, y = open(f"{ref}/export/{n}", encoding="utf-8").read(), open(f"{o}/exp/{n}", encoding="utf-8").read()
-        rep("P6 " + n, leaves(json.loads(x), json.loads(y)), "")
+        # Python writes no output_min.json when a word has no length.
+        a, b = (J(f"{d}/{n}") if os.path.exists(f"{d}/{n}") else None for d in (f"{ref}/export", f"{o}/exp"))
+        rep("P6 " + n, leaves(a, b))
 if "7" in ph:
     run("phase7", f"{ref}/segs7in.json", D, f"{o}/segs7.json")
-    a, b = J(f"{ref}/segs7.json"), J(f"{o}/segs7.json")
+    a, b = ayahs(f"{ref}/segs7.json"), J(f"{o}/segs7.json")
     rep("P7 letters", leaves(a, b), f"{sum(len(w['letters'] or []) for s in a for w in s['words'])} letters")
 sys.exit(bool(failed))

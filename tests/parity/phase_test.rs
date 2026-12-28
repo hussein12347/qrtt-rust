@@ -1,11 +1,13 @@
 //! Runs one phase of the pipeline on saved inputs, for compare.py.
 
-use qrtt_vad::audio::{self, spectrum, vad};
 use qrtt_vad::align::{self, DEFAULT_BLANK_PENALTY};
+use qrtt_vad::audio::{self, spectrum, vad};
 use qrtt_vad::listen::{ctc, models, recovery};
-use qrtt_vad::model::{LogProbs, Timeline, Tokens};
+use qrtt_vad::matching::Matcher;
+use qrtt_vad::model::{Ayah, LogProbs, Phoneme, Timeline, Tokens};
+use qrtt_vad::{export, letters};
 use serde::{de::DeserializeOwned, Serialize};
-use serde_json::json;
+use serde_json::{json, Value};
 use std::fs;
 
 fn floats(path: &str) -> Vec<f32> {
@@ -16,8 +18,22 @@ fn save_floats(path: &str, data: &[f32]) {
     fs::write(path, data.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<_>>()).unwrap();
 }
 
+/// Python writes empty lists as null.
+fn drop_nulls(value: &mut Value) {
+    match value {
+        Value::Array(items) => items.iter_mut().for_each(drop_nulls),
+        Value::Object(fields) => {
+            fields.retain(|_, v| !v.is_null());
+            fields.values_mut().for_each(drop_nulls);
+        }
+        _ => {}
+    }
+}
+
 fn load<T: DeserializeOwned>(path: &str) -> T {
-    serde_json::from_slice(&fs::read(path).unwrap()).unwrap()
+    let mut doc = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+    drop_nulls(&mut doc);
+    serde_json::from_value(doc).unwrap()
 }
 
 fn save(path: &str, doc: &impl Serialize) {
@@ -26,6 +42,12 @@ fn save(path: &str, doc: &impl Serialize) {
 
 fn tokens(path: &str) -> Tokens {
     ctc::token_ids(&ctc::parse_tokens(&fs::read_to_string(path).unwrap()))
+}
+
+fn matcher(data: &str) -> Matcher {
+    let text = |name: &str| fs::read_to_string(format!("{data}/{name}")).unwrap();
+    let index = fs::read(format!("{data}/ph_index.npy")).unwrap();
+    Matcher::new(&text("ordered_quran_phonemes.json"), &text("ref_norm_ph.txt"), &index).unwrap()
 }
 
 fn main() {
@@ -63,6 +85,18 @@ fn main() {
             let timeline = Timeline { phonemes: load(phonemes), logprobs };
             let (signal, pauses) = (audio::Signal::new(&pcm), load::<Vec<vad::Pause>>(pauses));
             save(out, &align::align(&timeline, &tokens(names), &signal, &pauses, DEFAULT_BLANK_PENALTY));
+        }
+        ["phase5", pcm, aligned, logprobs, vocab, data, names, out] => {
+            let pcm = floats(pcm);
+            let logprobs = LogProbs { data: floats(logprobs), vocab: vocab.parse().unwrap() };
+            let aligned: Vec<Phoneme> = load(aligned);
+            save(out, &matcher(data).match_ayahs(&aligned, &logprobs, &tokens(names), &audio::Signal::new(&pcm)));
+        }
+        ["phase6", ayahs, out] => export::write_all(out, &export::outputs(&load::<Vec<Ayah>>(ayahs), "hafs")).unwrap(),
+        ["phase7", ayahs, data, out] => {
+            let mut ayahs: Vec<Ayah> = load(ayahs);
+            letters::time_letters(&mut ayahs, &matcher(data).verses);
+            save(out, &ayahs);
         }
         _ => panic!("unknown phase or wrong arguments: {args:?}"),
     }

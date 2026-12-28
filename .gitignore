@@ -13,6 +13,18 @@ out/
 .gradle/
 build/
 node_modules/
+.build/
+obj/
+__pycache__/
+.ruff_cache/
+*.part
+
+# personal to one computer
+local.properties
+.idea/
+.vscode/
+.DS_Store
+.claude/settings.local.json
 
 # fetched data and runtime for running from source (scripts/fetch-data.sh);
 # root only, so a package's own lib/ and data/ folders are not affected
@@ -25,3 +37,14 @@ node_modules/
 !bindings/flutter/qrtt/android/src/main/jniLibs/**
 !bindings/windows/qrtt-windows/bin/**
 !bindings/windows/qrtt-windows/data/**
+
+# but not what fetch.ps1 downloads, or what is copied, built or resolved locally
+bindings/windows/qrtt-windows/data/onnx/zipformer_p_arabic_v3.int8.onnx*
+bindings/windows/qrtt-windows/bin/onnxruntime.dll
+bindings/windows/qrtt-windows/example/QrttExample/bin/
+bindings/kotlin/qrtt-android/qrtt/src/main/assets/qrtt-data/*
+!bindings/kotlin/qrtt-android/qrtt/src/main/assets/qrtt-data/onnx/
+bindings/kotlin/qrtt-android/qrtt/src/main/assets/qrtt-data/onnx/*
+!bindings/kotlin/qrtt-android/qrtt/src/main/assets/qrtt-data/onnx/tokens.txt
+bindings/flutter/qrtt/pubspec.lock
+/work/

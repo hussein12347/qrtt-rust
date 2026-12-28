@@ -5,43 +5,28 @@ import 'dart:io' show Platform;
 
 import 'package:ffi/ffi.dart';
 
-typedef NewNative = Pointer<Void> Function(Pointer<Utf8>, Pointer<Utf8>, Float, Int32);
-typedef NewDart = Pointer<Void> Function(Pointer<Utf8>, Pointer<Utf8>, double, int);
-typedef FreeNative = Void Function(Pointer<Void>);
-typedef FreeDart = void Function(Pointer<Void>);
-typedef SetNative = Int32 Function(Pointer<Void>, Pointer<Utf8>, Pointer<Utf8>);
-typedef SetDart = int Function(Pointer<Void>, Pointer<Utf8>, Pointer<Utf8>);
-typedef RunFileNative = Pointer<Utf8> Function(Pointer<Void>, Pointer<Utf8>);
-typedef RunFileDart = Pointer<Utf8> Function(Pointer<Void>, Pointer<Utf8>);
-typedef RunPcmNative = Pointer<Utf8> Function(Pointer<Void>, Pointer<Float>, Size, Uint32);
-typedef RunPcmDart = Pointer<Utf8> Function(Pointer<Void>, Pointer<Float>, int, int);
-typedef StrFreeNative = Void Function(Pointer<Utf8>);
-typedef StrFreeDart = void Function(Pointer<Utf8>);
-typedef U32Native = Uint32 Function();
-typedef U32Dart = int Function();
-typedef StrNative = Pointer<Utf8> Function();
-typedef StrDart = Pointer<Utf8> Function();
+typedef _Text = Pointer<Utf8>;
+typedef _Engine = Pointer<Void>;
 
 /// The loaded engine library.
 class QrttBindings {
-  QrttBindings._(DynamicLibrary lib)
-      : newEngine = lib.lookupFunction<NewNative, NewDart>('qrtt_engine_new'),
-        freeEngine = lib.lookupFunction<FreeNative, FreeDart>('qrtt_engine_free'),
-        set = lib.lookupFunction<SetNative, SetDart>('qrtt_engine_set'),
-        runFile = lib.lookupFunction<RunFileNative, RunFileDart>('qrtt_run_file'),
-        runPcm = lib.lookupFunction<RunPcmNative, RunPcmDart>('qrtt_run_pcm'),
-        strFree = lib.lookupFunction<StrFreeNative, StrFreeDart>('qrtt_string_free'),
-        abiVersion = lib.lookupFunction<U32Native, U32Dart>('qrtt_abi_version'),
-        version = lib.lookupFunction<StrNative, StrDart>('qrtt_version');
+  QrttBindings._(this._lib);
 
-  final NewDart newEngine;
-  final FreeDart freeEngine;
-  final SetDart set;
-  final RunFileDart runFile;
-  final RunPcmDart runPcm;
-  final StrFreeDart strFree;
-  final U32Dart abiVersion;
-  final StrDart version;
+  final DynamicLibrary _lib;
+
+  late final newEngine = _lib.lookupFunction<_Engine Function(_Text, _Text, Float, Int32),
+      _Engine Function(_Text, _Text, double, int)>('qrtt_engine_new');
+  late final freeEngine =
+      _lib.lookupFunction<Void Function(_Engine), void Function(_Engine)>('qrtt_engine_free');
+  late final set = _lib.lookupFunction<Int32 Function(_Engine, _Text, _Text),
+      int Function(_Engine, _Text, _Text)>('qrtt_engine_set');
+  late final runFile = _lib
+      .lookupFunction<_Text Function(_Engine, _Text), _Text Function(_Engine, _Text)>('qrtt_run_file');
+  late final runPcm = _lib.lookupFunction<_Text Function(_Engine, Pointer<Float>, Size, Uint32),
+      _Text Function(_Engine, Pointer<Float>, int, int)>('qrtt_run_pcm');
+  late final strFree = _lib.lookupFunction<Void Function(_Text), void Function(_Text)>('qrtt_string_free');
+  late final abiVersion = _lib.lookupFunction<Uint32 Function(), int Function()>('qrtt_abi_version');
+  late final version = _lib.lookupFunction<_Text Function(), _Text Function()>('qrtt_version');
 
   static QrttBindings? _cached;
 

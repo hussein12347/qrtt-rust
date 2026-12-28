@@ -29,7 +29,11 @@ fn word(reference: &RefWord, tokens: &[Phoneme], score: f64) -> Word {
 }
 
 /// The tokens of each recited word, once for every time it was recited.
-fn word_passes<'a>(tokens: &'a [Phoneme], surah: &Surah, letters: std::ops::Range<usize>) -> BTreeMap<usize, Vec<&'a [Phoneme]>> {
+fn word_passes<'a>(
+    tokens: &'a [Phoneme],
+    surah: &Surah,
+    letters: std::ops::Range<usize>,
+) -> BTreeMap<usize, Vec<&'a [Phoneme]>> {
     let recited: Vec<char> = tokens.iter().flat_map(|t| t.phoneme.chars()).collect();
     let mut owner = owners(tokens.iter().map(|t| t.phoneme.as_str()));
     owner.push(tokens.len());

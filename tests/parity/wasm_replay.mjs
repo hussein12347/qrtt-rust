@@ -1,5 +1,5 @@
 // wasm_replay.mjs RECORDING_DIR DATA_DIR QIRAAT...
-// Runs the browser engine on model outputs recorded from the Python pipeline (record.py),
+// Runs the browser engine on model outputs recorded from the Python pipeline (pipeline.py --record),
 // checks that every model input is bit-identical and compares the result with output.json.
 import fs from 'node:fs';
 import { QrttEngine } from '../../bindings/web/qrtt-web/index.js';

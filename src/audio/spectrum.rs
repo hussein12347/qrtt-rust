@@ -84,7 +84,9 @@ pub fn fbank(wave: &[f32]) -> Vec<f32> {
             frame[k] = (frame[k] - 0.97 * frame[k.saturating_sub(1)]) * window[k];
         }
         let spectrum = rfft(frame.into_iter()).map(|(re, im)| re * re + im * im);
-        out.extend(log_bands::<FBANK_BANDS>(&spectrum[..BINS - 1], f32::EPSILON, |band, i| mel[i * FBANK_BANDS + band]));
+        out.extend(log_bands::<FBANK_BANDS>(&spectrum[..BINS - 1], f32::EPSILON, |band, i| {
+            mel[i * FBANK_BANDS + band]
+        }));
     }
     out
 }
@@ -136,7 +138,12 @@ fn log_mel(audio: &[f32], start: usize, count: usize) -> Vec<[f32; MEL_BANDS]> {
 }
 
 /// Mean log-mel energy of some bands every 10 ms from `start_s` to `end_s`, with its first 10 ms index.
-pub fn band_energy(audio: &[f32], start_s: f64, end_s: f64, bands: std::ops::Range<usize>) -> Option<(usize, Vec<f32>)> {
+pub fn band_energy(
+    audio: &[f32],
+    start_s: f64,
+    end_s: f64,
+    bands: std::ops::Range<usize>,
+) -> Option<(usize, Vec<f32>)> {
     let first = nearest(start_s / 0.010).max(0) as usize;
     let count = nearest(((end_s - start_s) / 0.010).max(1.0)) as usize;
     if first * HOP + (count - 1) * HOP + WINDOW > audio.len() {
@@ -156,6 +163,7 @@ pub fn log_mel_40ms(audio: &[f32], f0: usize, f1: usize) -> Option<Vec<[f32; MEL
         return None;
     }
     let mel = log_mel(audio, f0 * STEP, (f1 - f0) * 4);
-    let average = |rows: &[[f32; MEL_BANDS]]| std::array::from_fn(|m| (rows[0][m] + rows[1][m] + rows[2][m] + rows[3][m]) / 4.0);
+    let average =
+        |rows: &[[f32; MEL_BANDS]]| std::array::from_fn(|m| (rows[0][m] + rows[1][m] + rows[2][m] + rows[3][m]) / 4.0);
     Some(mel.chunks_exact(4).map(average).collect())
 }

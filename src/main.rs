@@ -1,8 +1,7 @@
-//! Command line entry point (mirrors run.py): one recording in, JSON artifacts out.
+//! Command line entry point (run.py): one recording in, JSON documents out.
 
-use qrtt_vad::audio;
-use qrtt_vad::export;
 use qrtt_vad::pipeline::{Config, Engine};
+use qrtt_vad::{audio, export};
 
 const USAGE: &str = "usage: qrtt_vad --audio <file> --export-dir <dir> [options]
 
@@ -18,11 +17,9 @@ const USAGE: &str = "usage: qrtt_vad --audio <file> --export-dir <dir> [options]
   --blank-penalty <x>    CTC blank penalty (default 4.0)";
 
 fn run() -> Result<(), String> {
-    let mut args = std::env::args().skip(1).collect::<Vec<_>>().into_iter();
-    let (mut audio_path, mut pcm_in, mut export_dir) = (None, None, None);
-    let mut data_dir = String::from("data");
-    let mut progress = false;
-    let mut settings: Vec<(String, String)> = Vec::new();
+    let mut args = std::env::args().skip(1);
+    let (mut audio_path, mut pcm_in, mut export_dir, mut progress) = (None, None, None, false);
+    let (mut data_dir, mut settings) = (String::from("data"), Vec::new());
     while let Some(flag) = args.next() {
         let mut value = || args.next().ok_or_else(|| format!("{flag} needs a value\n\n{USAGE}"));
         match flag.as_str() {
@@ -44,22 +41,20 @@ fn run() -> Result<(), String> {
         }
     }
     let export_dir = export_dir.ok_or(USAGE)?;
-    let mut cfg = Config::new(&data_dir);
-    for (key, v) in &settings {
-        cfg.set(key, v)?;
-    }
+    let mut config = Config::new(&data_dir);
+    settings.iter().try_for_each(|(key, value)| config.set(key, value))?;
     let pcm = match (pcm_in, audio_path) {
-        (Some(p), _) => audio::pcm_from_le_bytes(&std::fs::read(&p).map_err(|e| format!("{p}: {e}"))?),
-        (None, Some(p)) => audio::load_audio_file(&p)?,
-        (None, None) => return Err(USAGE.to_string()),
+        (Some(path), _) => audio::pcm_from_le_bytes(&std::fs::read(&path).map_err(|e| format!("{path}: {e}"))?),
+        (None, Some(path)) => audio::load_audio_file(&path)?,
+        (None, None) => return Err(USAGE.into()),
     };
-    let artifacts = Engine::load(cfg)?.run(&pcm, &mut |event| {
+    let documents = Engine::load(config)?.run(&pcm, &mut |event| {
         if progress {
             println!("{event}");
         }
     })?;
-    export::write_all(&export_dir, &artifacts)?;
-    println!("export -> {export_dir} ({} artifacts)", artifacts.len());
+    export::write_all(&export_dir, &documents)?;
+    println!("export -> {export_dir} ({} artifacts)", documents.len());
     Ok(())
 }
 

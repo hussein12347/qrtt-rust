@@ -1,75 +1,45 @@
-use std::env;
+use std::env::var;
 
 fn main() {
-    let arch = env::var("CARGO_CFG_TARGET_ARCH").unwrap_or_default();
-    let os = env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
-
-    // The wasm build has no C audio decoder (the host decodes and calls qrtt_run_pcm).
+    let target = |name: &str| var(format!("CARGO_CFG_TARGET_{name}")).unwrap_or_default();
+    let (arch, os) = (target("ARCH"), target("OS"));
+    // A browser decodes the audio itself, so the wasm build has no C code.
     if arch == "wasm32" {
-        println!("cargo:rustc-cfg=qrtt_no_decoder");
         return;
     }
 
     // The decoded samples must equal those of Python's miniaudio wheel. The wheel is built with MSVC
     // /O2 on Windows, and with GCC 14.2 and the flags below on Linux, where another GCC rounds
     // differently: set QRTT_CC to GCC 14.2 there.
-    let mut ma = cc::Build::new();
-    if let Ok(cc) = env::var("QRTT_CC") {
-        ma.compiler(cc);
+    let mut audio = cc::Build::new();
+    if let Ok(cc) = var("QRTT_CC") {
+        audio.compiler(cc);
     }
-    let is_msvc = env::var("CARGO_CFG_TARGET_ENV").unwrap_or_default() == "msvc";
-    ma.no_default_flags(true)
-        .file("csrc/shim.c")
-        .file("csrc/stb_vorbis_impl.c")
-        .include("csrc")
-        .define("MA_NO_GENERATION", "1")
-        .define("MA_NO_ENCODING", "1")
-        .define("MA_NO_RESOURCE_MANAGER", "1")
-        .define("MA_NO_NODE_GRAPH", "1")
-        .define("MA_NO_ENGINE", "1");
-    if is_msvc {
-        ma.flag("/O2");
+    audio.no_default_flags(true).files(["csrc/shim.c", "csrc/stb_vorbis_impl.c"]).include("csrc");
+    for part in ["GENERATION", "ENCODING", "RESOURCE_MANAGER", "NODE_GRAPH", "ENGINE"] {
+        audio.define(&format!("MA_NO_{part}"), "1");
+    }
+    if target("ENV") == "msvc" {
+        audio.flag("/O2");
     } else {
-        ma.flag("-g1")
-            .flag("-O3")
-            .flag("-ffast-math")
-            .flag("-fPIC")
-            .flag("-fwrapv");
-        // These two flags are part of the Linux GCC 14.2 match with the Python wheel.
-        // Other targets use their own defaults; clang and MSVC reject -mtune=generic.
+        audio.flags(["-g1", "-O3", "-ffast-math", "-fPIC", "-fwrapv"]);
         if arch == "x86_64" && os == "linux" {
-            ma.flag("-march=x86-64").flag("-mtune=generic");
+            audio.flags(["-march=x86-64", "-mtune=generic"]);
         }
     }
-    ma.compile("qrtt_miniaudio");
+    audio.compile("qrtt_miniaudio");
+    let mut fft = cc::Build::new();
+    fft.cpp(true).file("csrc/pocket_shim.cpp").include("csrc").flag_if_supported("-O2").compile("qrtt_pocketfft");
 
-    cc::Build::new()
-        .cpp(true)
-        .file("csrc/pocket_shim.cpp")
-        .include("csrc")
-        .flag_if_supported("-O2")
-        .compile("qrtt_pocketfft");
-
-    // miniaudio needs the platform audio/thread libraries.
-    if os != "windows" {
-        println!("cargo:rustc-link-lib=m");
-    }
-    match os.as_str() {
-        "linux" | "freebsd" => {
-            println!("cargo:rustc-link-lib=pthread");
-            println!("cargo:rustc-link-lib=dl");
-        }
-        // Android has no separate libpthread: pthread lives in libc.
-        "android" => {
-            println!("cargo:rustc-link-lib=dl");
-        }
-        "macos" | "ios" => {
-            println!("cargo:rustc-link-lib=framework=CoreFoundation");
-            println!("cargo:rustc-link-lib=framework=AudioToolbox");
-            println!("cargo:rustc-link-lib=c++");
-        }
-        _ => {}
-    }
-    println!("cargo:rerun-if-changed=csrc/shim.c");
+    // The system libraries miniaudio needs.
+    let libraries: &[&str] = match os.as_str() {
+        "windows" => &[],
+        "linux" | "freebsd" => &["m", "pthread", "dl"],
+        "android" => &["m", "dl"],
+        "macos" | "ios" => &["m", "framework=CoreFoundation", "framework=AudioToolbox", "c++"],
+        _ => &["m"],
+    };
+    libraries.iter().for_each(|library| println!("cargo:rustc-link-lib={library}"));
+    println!("cargo:rerun-if-changed=csrc");
     println!("cargo:rerun-if-env-changed=QRTT_CC");
 }

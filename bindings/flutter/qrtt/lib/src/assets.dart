@@ -3,21 +3,19 @@
 class QrttAssets {
   QrttAssets._();
 
+  static const _mappings = ['bazzi', 'dimashqi', 'duri', 'madani-first', 'qaloon', 'qunbul', 'susi', 'warsh'];
+
   /// Asset path -> path inside the engine's data directory.
-  static const Map<String, String> files = {
-    'assets/data/ordered_quran_phonemes.json': 'ordered_quran_phonemes.json',
-    'assets/data/ph_index.npy': 'ph_index.npy',
-    'assets/data/ref_norm_ph.txt': 'ref_norm_ph.txt',
-    'assets/data/surah_info.json': 'surah_info.json',
-    'assets/data/mappings/bazzi-to-hafs.json': 'mappings/bazzi-to-hafs.json',
-    'assets/data/mappings/dimashqi-to-hafs.json': 'mappings/dimashqi-to-hafs.json',
-    'assets/data/mappings/duri-to-hafs.json': 'mappings/duri-to-hafs.json',
-    'assets/data/mappings/madani-first-to-hafs.json': 'mappings/madani-first-to-hafs.json',
-    'assets/data/mappings/qaloon-to-hafs.json': 'mappings/qaloon-to-hafs.json',
-    'assets/data/mappings/qunbul-to-hafs.json': 'mappings/qunbul-to-hafs.json',
-    'assets/data/mappings/susi-to-hafs.json': 'mappings/susi-to-hafs.json',
-    'assets/data/mappings/warsh-to-hafs.json': 'mappings/warsh-to-hafs.json',
-    'assets/data/onnx/tokens.txt': 'onnx/tokens.txt',
+  static final Map<String, String> files = {
+    for (final name in const [
+      'ordered_quran_phonemes.json',
+      'ph_index.npy',
+      'ref_norm_ph.txt',
+      'surah_info.json',
+      'onnx/tokens.txt',
+    ])
+      'assets/data/$name': name,
+    for (final name in _mappings) 'assets/data/mappings/$name-to-hafs.json': 'mappings/$name-to-hafs.json',
     'assets/models/silero_vad_half.onnx': 'onnx/silero_vad_half.onnx',
   };
 }

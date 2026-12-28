@@ -85,7 +85,11 @@ pub fn argmin(a: &[f32]) -> usize {
 
 /// Python's `round(x, digits)`: rounds the exact binary value, ties to even.
 pub fn round(x: f64, digits: usize) -> f64 {
-    if x.is_finite() { format!("{x:.digits$}").parse().unwrap() } else { x }
+    if x.is_finite() {
+        format!("{x:.digits$}").parse().unwrap()
+    } else {
+        x
+    }
 }
 
 /// Rounds a time to milliseconds.

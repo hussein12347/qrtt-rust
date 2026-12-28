@@ -66,12 +66,10 @@ pub fn refine(ayahs: &mut [Ayah], aligned: &[Phoneme], logprobs: &LogProbs, toke
     repairs::split_merged(&mut spots, &ends);
     repairs::close_gaps(&mut spots, logprobs, tokens, &signal.rms10);
 
-    for ayah in ayahs.iter_mut() {
-        ayah.start_time = f64::NAN;
-    }
-    for Spot { word, ayah, pass, shown_start } in spots {
-        let ayah = &mut ayahs[ayah];
-        if ayah.start_time.is_nan() {
+    let mut previous = None;
+    for Spot { word, ayah: i, pass, shown_start } in spots {
+        let ayah = &mut ayahs[i];
+        if previous.replace(i) != Some(i) {
             ayah.start_time = shown_start;
         }
         ayah.end_time = word.end;

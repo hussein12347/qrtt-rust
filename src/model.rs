@@ -200,9 +200,12 @@ pub struct Ayah {
     pub end_time: f64,
     pub matched_ref: String,
     pub words: Vec<Word>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub repeated_ranges: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub repeated_text: Vec<String>,
     /// Empty unless something was repeated.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub sub_segments: Vec<Pass>,
     pub intro: Option<Intro>,
 }

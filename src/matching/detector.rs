@@ -100,7 +100,13 @@ pub struct Detector {
 
 impl Detector {
     /// Looks near the end for the last ayah of the section.
-    fn find_last_ayah(&self, tokens: &[Phoneme], section: &mut Section, length: usize, starts: impl Iterator<Item = usize>) {
+    fn find_last_ayah(
+        &self,
+        tokens: &[Phoneme],
+        section: &mut Section,
+        length: usize,
+        starts: impl Iterator<Item = usize>,
+    ) {
         for at in starts {
             let end = tokens.len().min(at + length);
             let Some((_, places)) = self.index.probe(&tokens[at..end], 6) else { continue };
@@ -125,7 +131,9 @@ impl Detector {
         let mut found: Vec<(i64, f64, Vec<Candidate>)> = Vec::new();
         let mut probe = |at: usize| {
             for length in [16, 28] {
-                let Some((length, places)) = self.index.probe(&tokens[at..tokens.len().min(at + length)], 6) else { continue };
+                let Some((length, places)) = self.index.probe(&tokens[at..tokens.len().min(at + length)], 6) else {
+                    continue;
+                };
                 for p in places.iter().take_while(|p| p.edits <= places[0].edits + 1) {
                     let share = p.edits as f64 / length as f64;
                     let weight = (1.0 - share).max(0.01) * if p.edits > places[0].edits { 0.6 } else { 1.0 };
@@ -174,7 +182,9 @@ impl Detector {
     fn hits(&self, tokens: &[Phoneme]) -> Vec<Hit> {
         let mut hits: Vec<Hit> = Vec::new();
         for at in (0..tokens.len().saturating_sub(12).max(1)).step_by(STEP) {
-            let Some((length, places)) = self.index.probe(&tokens[at..tokens.len().min(at + PROBE)], 10) else { continue };
+            let Some((length, places)) = self.index.probe(&tokens[at..tokens.len().min(at + PROBE)], 10) else {
+                continue;
+            };
             let Some(top) = places.first() else { continue };
             // Stay in the same surah when it matches about as well.
             let stays = |p: &&Place| {

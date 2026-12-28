@@ -35,7 +35,8 @@ pub fn decode(logprobs: LogProbs, names: &[String]) -> Heard {
     for run in best.chunk_by(|a, b| a == b) {
         let (token, end) = (run[0], start + run.len());
         if let Some(name) = names.get(token).filter(|n| token != BLANK && !n.is_empty() && *n != "<blank>") {
-            let peak = (start..end).fold(start, |p, f| if logprobs.at(f, token) > logprobs.at(p, token) { f } else { p });
+            let peak =
+                (start..end).fold(start, |p, f| if logprobs.at(f, token) > logprobs.at(p, token) { f } else { p });
             // Confidence: how far the best probability is above the second best.
             let row = logprobs.row(peak);
             let top = max(row);

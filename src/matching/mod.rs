@@ -4,6 +4,7 @@ mod detector;
 mod package;
 pub mod phonetics;
 mod preamble;
+pub mod qiraat;
 pub mod reference;
 mod search;
 pub mod viterbi;

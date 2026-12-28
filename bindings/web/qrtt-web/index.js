@@ -70,38 +70,25 @@ export class QrttEngine {
     if (this.busy) throw new QrttError('the engine is already processing a recording');
     this.busy = true;
     try {
-      this.#call('qrtt_mapping_name', encoder.encode(qiraat));
-      const mapping = decoder.decode(this.#bytes());
-      if (mapping !== 'hafs' && !this.loadMapping) throw new QrttError(`no mapping available for qiraat ${qiraat}`);
-      this.#call('qrtt_set_mapping', mapping === 'hafs' ? new Uint8Array(0) : await this.loadMapping(mapping));
+      this.#call('qrtt_mapping', encoder.encode(qiraat));
+      const name = this.#bytes();
+      if (name.length && !this.loadMapping) throw new QrttError(`no mapping available for qiraat ${qiraat}`);
+      const mapping = name.length ? await this.loadMapping(decoder.decode(name)) : name;
 
-      this.#call('qrtt_begin_audio', pcm);
-      const { split_points: splits } = this.#json();
-      const probs = await this.#speechProbs(pcm, splits, (percent) => onProgress({ stage: 'vad', percent }), signal);
-
-      this.#call('qrtt_vad_finish', probs);
-      const { segments } = this.#json();
-      for (let i = 0; i < segments.length; i++) {
-        this.#call('qrtt_get_segment_fbank', i);
-        const { logprobs, vocab } = await this.#transcribe(this.#floats(), signal);
-        this.#call('qrtt_submit_segment_logprobs', i, logprobs, vocab);
-        onProgress({ stage: 'transcribing', percent: ((i + 1) / segments.length) * 100 });
-      }
-
-      this.#call('qrtt_prepare_recovery');
-      for (const { idx } of this.#json().gaps) {
-        this.#call('qrtt_get_gap_fbank', idx);
-        const { logprobs, vocab } = await this.#transcribe(this.#floats(), signal);
-        this.#call('qrtt_submit_gap_logprobs', idx, logprobs, vocab);
-      }
+      this.#call('qrtt_begin', pcm);
+      const probs = await this.#speechProbs(pcm, this.#json(), (percent) => onProgress({ stage: 'vad', percent }), signal);
+      this.#call('qrtt_speech', probs);
+      await this.#hear(this.#json(), (percent) => onProgress({ stage: 'transcribing', percent }), signal);
+      this.#call('qrtt_recover');
+      await this.#hear(this.#json(), () => {}, signal);
 
       onProgress({ stage: 'aligning', percent: 0 });
-      this.#call('qrtt_finalize', encoder.encode(qiraat), blankPenalty);
+      this.#call('qrtt_finish', name, mapping, blankPenalty > 0 ? blankPenalty : 4.0);
       const result = this.#json();
       onProgress({ stage: 'aligning', percent: 100 });
       return result;
     } finally {
-      this.wasm.qrtt_clear_audio();
+      this.wasm.qrtt_clear();
       this.busy = false;
     }
   }
@@ -122,8 +109,7 @@ export class QrttEngine {
     const rc = wasm[name](...flat);
     for (const [ptr, size] of allocated) wasm.qrtt_dealloc(ptr, size);
     if (rc !== 0) {
-      const text = new Uint8Array(wasm.memory.buffer, wasm.qrtt_error_ptr(), wasm.qrtt_error_len());
-      throw new QrttError(`${name}: ${decoder.decode(text) || 'failed'}`);
+      throw new QrttError(`${name}: ${decoder.decode(this.#bytes()) || 'failed'}`);
     }
   }
 
@@ -135,8 +121,14 @@ export class QrttEngine {
     return JSON.parse(decoder.decode(this.#bytes()));
   }
 
-  #floats() {
-    return new Float32Array(this.#bytes().buffer);
+  // Transcribes the pieces of speech, or the gaps in the second pass.
+  async #hear(count, onPercent, signal) {
+    for (let i = 0; i < count; i++) {
+      this.#call('qrtt_features', i);
+      const { logprobs, vocab } = await this.#transcribe(new Float32Array(this.#bytes().buffer), signal);
+      this.#call('qrtt_heard', i, logprobs, vocab);
+      onPercent(((i + 1) / count) * 100);
+    }
   }
 
   // Silero VAD. Long audio is split at silences into streams that run as one batch.

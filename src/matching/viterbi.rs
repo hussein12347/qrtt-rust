@@ -33,7 +33,8 @@ pub fn align(recited: &[char], reference: &[char], word_of: &[usize]) -> Vec<Opt
     let mut costs: HashMap<char, Vec<f64>> = HashMap::new();
 
     for (i, (&phoneme, insertion)) in recited.iter().zip(insertions(recited)).enumerate() {
-        let cost = costs.entry(phoneme).or_insert_with(|| reference.iter().map(|&r| substitution(phoneme, r)).collect());
+        let cost =
+            costs.entry(phoneme).or_insert_with(|| reference.iter().map(|&r| substitution(phoneme, r)).collect());
         let steps = &mut steps[(i + 1) * width..(i + 2) * width];
         curr[0] = prev[0] + insertion;
         steps[0] = INSERT;

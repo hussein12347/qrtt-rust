@@ -87,7 +87,15 @@ fn is_pause(rms: &[f32], from: usize, to: usize, speech: f64, sustained: bool) -
 }
 
 /// Offset in `start..start + span` where phoneme `b` takes over from `a`.
-fn split(lp: &LogProbs, a: (usize, &Kind), b: (usize, &Kind), start: usize, span: usize, moved: bool, closure: Option<usize>) -> Option<usize> {
+fn split(
+    lp: &LogProbs,
+    a: (usize, &Kind),
+    b: (usize, &Kind),
+    start: usize,
+    span: usize,
+    moved: bool,
+    closure: Option<usize>,
+) -> Option<usize> {
     let ((id0, a), (id1, b)) = (a, b);
     let shortest = if moved { 1 } else { 2 };
     let or_self = |family: Vec<usize>, id| if family.is_empty() { vec![id] } else { family };
@@ -116,9 +124,15 @@ fn split(lp: &LogProbs, a: (usize, &Kind), b: (usize, &Kind), start: usize, span
     let gains: Vec<f64> = lp1.iter().zip(&lp0).map(|(b, a)| b - a).collect();
     let sums = |from: usize| -> Vec<f64> {
         let mut sum = 0.0;
-        std::iter::once(0.0).chain(gains[from..].iter().map(|g| { sum += g; sum })).collect()
+        std::iter::once(0.0)
+            .chain(gains[from..].iter().map(|g| {
+                sum += g;
+                sum
+            }))
+            .collect()
     };
-    let lowest = |sums: &[f64], from: usize, to: usize| (from..to).fold(from, |m, i| if sums[i] < sums[m] { i } else { m });
+    let lowest =
+        |sums: &[f64], from: usize, to: usize| (from..to).fold(from, |m, i| if sums[i] < sums[m] { i } else { m });
     let total = sums(0);
     let mut offset = lowest(&total, shortest, span + 1);
     let mut gain = total[span] - total[offset];
@@ -137,7 +151,13 @@ fn split(lp: &LogProbs, a: (usize, &Kind), b: (usize, &Kind), start: usize, span
         && held >= 5
         && top[offset..].iter().filter(|top| top.0 == id1).count() + 1 >= held
         && gain / held as f64 >= 1.5;
-    let needed = if b.sustained { 3 } else if steady { 5 } else { 8 };
+    let needed = if b.sustained {
+        3
+    } else if steady {
+        5
+    } else {
+        8
+    };
     let change = (held >= needed && gain > 0.0).then_some(offset);
 
     // Or where another sound takes over before the second phoneme is named.

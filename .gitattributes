@@ -1,0 +1,4 @@
+# Compiled into the engine, which expects these line endings.
+src/letters/rules.txt text eol=lf
+# Bash cannot run scripts with Windows line endings.
+*.sh text eol=lf

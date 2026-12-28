@@ -24,8 +24,7 @@ fn change_point(rows: &[Row]) -> usize {
     let error = |t: usize| {
         let (left, left_squares) = &sums[t];
         let right: Row = std::array::from_fn(|c| total[c] - left[c]);
-        (left_squares - norm(left) / t as f64)
-            + ((squares - left_squares) - norm(&right) / (rows.len() - t) as f64)
+        (left_squares - norm(left) / t as f64) + ((squares - left_squares) - norm(&right) / (rows.len() - t) as f64)
     };
     (1..rows.len()).map(|t| (t, error(t))).fold((1, f64::INFINITY), |a, b| if b.1 < a.1 { b } else { a }).0
 }

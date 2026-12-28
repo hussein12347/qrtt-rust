@@ -14,7 +14,8 @@ fn is_tanween(c: char) -> bool {
 
 /// The letters without their marks.
 fn bare(word: &str) -> Vec<char> {
-    let is_mark = |c| matches!(c, '\u{64b}'..='\u{657}' | '\u{670}' | '\u{6df}' | '\u{6e1}' | '\u{6e2}' | '\u{6ed}' | 'ۥ' | 'ۦ');
+    let is_mark =
+        |c| matches!(c, '\u{64b}'..='\u{657}' | '\u{670}' | '\u{6df}' | '\u{6e1}' | '\u{6e2}' | '\u{6ed}' | 'ۥ' | 'ۦ');
     word.chars().filter(|&c| !is_mark(c)).collect()
 }
 
@@ -31,7 +32,7 @@ fn sakin_end(word: &str) -> Option<char> {
 
 /// Two or four of the same long vowel.
 pub fn is_madd(phoneme: &str) -> bool {
-    ["اا", "ۦۦ", "ۥۥ"].iter().any(|m| phoneme == *m || phoneme.strip_prefix(m) == Some(m))
+    ["اا", "ۦۦ", "ۥۥ"].iter().any(|m| phoneme == *m || phoneme.strip_prefix(m) == Some(*m))
 }
 
 pub fn is_doubled(phoneme: &str) -> bool {
@@ -91,7 +92,11 @@ pub fn classify(a: &Word, b: &Word) -> Option<Join> {
         return None;
     }
     let sounded = sound.chars().next();
-    if matches!(first, Some('و' | 'م')) && sounded == first && !a.expected.ends_with("وو") && !a.expected.ends_with("مم") {
+    if matches!(first, Some('و' | 'م'))
+        && sounded == first
+        && !a.expected.ends_with("وو")
+        && !a.expected.ends_with("مم")
+    {
         return Some(Join::WawMim);
     }
     let after_lam = b.expected.strip_prefix('ل')?.trim_start_matches(is_vowel);
@@ -103,7 +108,11 @@ pub fn peak_before(a: &Word, join: Join) -> f64 {
     let n = a.phonemes.len();
     let silent_alif = join != Join::Direct && n >= 2 && bare(&a.word).ends_with(&['ا']);
     let last = a.last();
-    if silent_alif && matches!(last.phoneme.as_str(), "ا" | "اا") { a.phonemes[n - 2].peak() } else { last.peak() }
+    if silent_alif && matches!(last.phoneme.as_str(), "ا" | "اا") {
+        a.phonemes[n - 2].peak()
+    } else {
+        last.peak()
+    }
 }
 
 /// Whether the dropped lam follows a nasal that ends with the word.

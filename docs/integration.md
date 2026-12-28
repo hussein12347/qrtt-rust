@@ -232,7 +232,7 @@ A C# program: [Program.cs](../bindings/windows/qrtt-windows/example/QrttExample/
 | Message or symptom | Cause |
 | --- | --- |
 | ONNX Runtime cannot be loaded, or its version is refused | The library is not next to the program. Put it there or set `ORT_DYLIB_PATH`. Windows has an old copy of its own in `System32`, which can be picked up instead. |
-| `ctc model: ...` | The CTC model is missing or the download is incomplete: it is 72,705,392 bytes. |
-| `qiraat: ...` | `mappings/` is missing from the data folder. |
+| `.../zipformer_p_arabic_v3.int8.onnx: ...` | The CTC model is missing or the download is incomplete: it is 72,705,392 bytes. |
+| `.../mappings/...: ...` | `mappings/` is missing from the data folder. |
 | No surahs in the result | No recitation was recognised. Check that samples are 16 kHz mono, between -1 and 1. |
 | The app freezes | The engine runs on the UI thread. |

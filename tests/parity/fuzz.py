@@ -5,20 +5,14 @@ REF_ROOT holds the folders written by run.py. Needs QRTT_PY_DIR, QRTT_DATA, ORT_
 LIMIT is the time budget in seconds (default 50). Inputs that differ are kept in REF_ROOT/fuzz.
 """
 
-import os, sys, json, dataclasses, subprocess, time, random, shutil, traceback
+import dataclasses, json, os, random, shutil, subprocess, sys, time, traceback
 
-os.environ.update(OMP_NUM_THREADS="1", OPENBLAS_NUM_THREADS="1", PYTHONDONTWRITEBYTECODE="1")
-sys.dont_write_bytecode = True
+from reference import np, save_from_alignment, save_vad
+from src.matching.matcher import QuranMatcher
+from src.models import PhonemeToken
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.stdout.reconfigure(encoding="utf-8")
-sys.path.insert(0, os.environ["QRTT_PY_DIR"])
-import numpy as np, config
-from src.vad import QuranSilenceVAD
-from src.aligner.ctc_aligner import CtcViterbiAligner
-from src.matching.matcher import QuranMatcher
-from src.dephonemizer import populate_letter_timings
-from src.models import PipelineResult, PhonemeToken
-
 S, binp, seed0, count = sys.argv[1], sys.argv[2], int(sys.argv[3]), int(sys.argv[4])
 out = S + "/fuzz"
 t2i = {}
@@ -44,10 +38,6 @@ def load(r):
 
 
 FL = {f.name for f in dataclasses.fields(PhonemeToken)}
-
-
-def enc(o):
-    return o.item() if isinstance(o, np.generic) else o.tolist()
 
 
 def case(seed, d):
@@ -104,60 +94,12 @@ def case(seed, d):
     if len(T) < 3:
         return mode, "skipped"
     os.makedirs(d, exist_ok=True)
-    W = lambda n, o: json.dump(o, open(f"{d}/{n}", "w", encoding="utf-8"), ensure_ascii=False, default=enc)
-    A = lambda xs: [dataclasses.asdict(x) for x in xs]
-    dur = len(pcm) / 16000
     toks = [PhonemeToken(**{k: v for k, v in y.items() if k in FL}) for y in T]
-    pcm.tofile(d + "/pcm.f32")
-    lp.tofile(d + "/lp.f32")
-    W("rec.json", A(toks))
-    W("meta.json", dict(vocab=lp.shape[1], total_frames=len(lp), dur=dur))
-    v = QuranSilenceVAD()
-    s, pi, pt = v.detect_speech_and_pauses(pcm)
-    W(
-        "vad.json",
-        {
-            "noise_floor_db": v.noise_floor_db,
-            "silence_threshold_db": v.silence_threshold_db,
-            "segments": A(s),
-            "pauses": A(pi),
-            "cut_points": pt,
-        },
-    )
-    al = CtcViterbiAligner.align_phonemes(
-        target_phonemes=toks,
-        audio_duration=dur,
-        token2id=t2i,
-        logprobs_matrix=lp,
-        num_frames=len(lp),
-        custom_blank_id=config.BLANK_ID,
-        audio_pcm=pcm,
-        pause_intervals=pi,
-    )
-    W("aligned.json", A(al))
-    seg = M.match_segments(aligned_phonemes=al, audio_duration=dur, audio_pcm=pcm, logprobs_matrix=lp, token2id=t2i)
-    W("segs.json", A(seg))
-    for x in seg:
-        x.sub_segments = x.sub_segments or None
-        for i, u in enumerate(x.sub_segments or []):
-            u.sub_segment_number = i + 1
-    W("segs7in.json", A(seg))
-    populate_letter_timings(seg)
-    W("segs7.json", A(seg))
-    PipelineResult(
-        audio_duration_seconds=dur,
-        raw_phonemes=[],
-        recovered_phonemes=[],
-        recovery_events=[],
-        recovery_summary=None,
-        ctc_aligned_phonemes=al,
-        segments=seg,
-        pause_timestamps=pt,
-        pause_intervals=pi,
-    ).export_json(d + "/export")
+    pauses, cuts = save_vad(d, pcm)
+    seg = save_from_alignment(d, pcm, lp, toks, pauses, cuts, t2i, M)
     return (
         mode,
-        f"{len(set(x['surah_number'] for x in A(seg)))} surahs {len(seg)} ayahs {sum(bool(x.sub_segments) for x in seg)} repeated",
+        f"{len(set(x.surah_number for x in seg))} surahs {len(seg)} ayahs {sum(bool(x.sub_segments) for x in seg)} repeated",
     )
 
 

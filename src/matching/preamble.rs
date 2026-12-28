@@ -41,7 +41,12 @@ impl Opening {
 }
 
 /// Splits what comes before the first ayah from the tokens.
-pub fn split<'a>(mut tokens: &'a [Phoneme], surah: i64, ayah: i64, formulas: &Formulas) -> (Option<Intro>, &'a [Phoneme]) {
+pub fn split<'a>(
+    mut tokens: &'a [Phoneme],
+    surah: i64,
+    ayah: i64,
+    formulas: &Formulas,
+) -> (Option<Intro>, &'a [Phoneme]) {
     let mut opening = Opening::default();
     if !resembles_prayer(surah, ayah) {
         for _ in 0..6 {
