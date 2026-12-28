@@ -3,13 +3,20 @@ name = "qrtt_vad"
 version = "0.1.0"
 edition = "2021"
 
+[features]
+default = ["native"]
+native = ["dep:ort", "dep:libloading", "dep:tiny_http"]
+wasm = []
+
 [dependencies]
-ort = { version = "=2.0.0-rc.15", default-features = false, features = ["api-23", "load-dynamic", "std", "ndarray"] }
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["api-23", "load-dynamic", "std", "ndarray"], optional = true }
 ndarray = "0.16"
 rustfft = "6"
-libloading = "0.8"
+libloading = { version = "0.8", optional = true }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+regex = "1"
+tiny_http = { version = "0.12", optional = true }
 
 [profile.release]
 opt-level = 3
@@ -26,3 +33,9 @@ crate-type = ["rlib", "cdylib", "staticlib"]
 [[bin]]
 name = "qrtt_vad"
 path = "src/run.rs"
+required-features = ["native"]
+
+[[bin]]
+name = "phase_test"
+path = "src/bin/phase_test.rs"
+required-features = ["native"]

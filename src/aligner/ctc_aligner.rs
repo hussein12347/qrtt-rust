@@ -266,12 +266,8 @@ pub fn align_core(
 // Acoustic helpers used by the boundary refinement passes.
 // ---------------------------------------------------------------------------
 
-use crate::transcriber::npy_logf;
+use crate::transcriber::{npy_logf, rfft_f64};
 use crate::np;
-
-extern "C" {
-    fn qrtt_rfft_f64(inp: *const f64, n: u64, out_re: *mut f64, out_im: *mut f64) -> i32;
-}
 
 const SR_F: f64 = 16000.0;
 
@@ -346,9 +342,7 @@ fn power_from_rfft(frame: &[f32], n_fft: usize, re: &mut [f64], im: &mut [f64], 
     for v in fft_in.iter_mut().skip(frame.len()) {
         *v = 0.0;
     }
-    unsafe {
-        qrtt_rfft_f64(fft_in.as_ptr(), n_fft as u64, re.as_mut_ptr(), im.as_mut_ptr());
-    }
+    rfft_f64(&fft_in[..n_fft], re, im);
     for i in 0..out.len() {
         let rf = re[i] as f32;
         let imf = im[i] as f32;
@@ -665,16 +659,11 @@ pub fn apply_acoustic_held_blank(
         }
     }
 }
-pub const MADD_VOWEL_SPECS: &[(&str, &[&str])] = &[
-    ("\u{064e}", &["\u{0627}", "\u{0627}\u{0627}", "\u{0627}\u{0627}\u{0627}\u{0627}", "\u{0627}\u{0627}\u{0627}\u{0627}\u{0627}", "\u{0627}\u{0627}\u{0627}\u{0627}\u{0627}\u{0627}", "\u{0627}\u{0627}\u{06dc}"]),
-    ("\u{064f}", &["\u{06e5}", "\u{06e5}\u{06e5}", "\u{06e5}\u{06e5}\u{06e5}\u{06e5}", "\u{06e5}\u{06e5}\u{06e5}\u{06e5}\u{06e5}", "\u{06e5}\u{06e5}\u{06e5}\u{06e5}\u{06e5}\u{06e5}"]),
-    ("\u{0650}", &["\u{06e6}", "\u{06e6}\u{06e6}", "\u{06e6}\u{06e6}\u{06e6}\u{06e6}", "\u{06e6}\u{06e6}\u{06e6}\u{06e6}\u{06e6}", "\u{06e6}\u{06e6}\u{06e6}\u{06e6}\u{06e6}\u{06e6}"]),
-];
-pub const GEMINATE_EXTRA_FAMILIES: &[(&str, &[&str])] = &[
-    ("\u{0645}", &["\u{0645}\u{0645}\u{0645}", "\u{06fe}\u{06fe}\u{06fe}"]),
-    ("\u{0646}", &["\u{0646}\u{0646}\u{0646}", "\u{06ba}\u{06ba}\u{06ba}"]),
-    ("\u{0648}", &["\u{0648}", "\u{0648}\u{0648}", "\u{0648}\u{0648}\u{0648}", "\u{06e5}\u{06e5}"]),
-    ("\u{064a}", &["\u{064a}", "\u{064a}\u{064a}", "\u{064a}\u{064a}\u{064a}", "\u{06e6}\u{06e6}"]),
+const PLOSIVE_CONSONANTS: [char; 7] = ['ق', 'ت', 'ط', 'ك', 'د', 'ب', 'ج'];
+const MADD_BASE_VOWELS: [(char, char); 3] = [
+    ('ا', '\u{064e}'),
+    ('ۥ', '\u{064f}'),
+    ('ۦ', '\u{0650}'),
 ];
 
 use std::collections::{HashMap, HashSet};
@@ -682,66 +671,150 @@ use std::collections::{HashMap, HashSet};
 pub struct HeldTables {
     pub families: HashMap<i32, Vec<i32>>,
     pub sustained: HashSet<i32>,
-    pub long_madd: HashMap<i32, String>,
+    pub madd_vowel: HashMap<i32, char>,
+    pub plosive_geminate_ids: HashSet<i32>,
+}
+
+fn madd_base_vowel(ch: char) -> Option<char> {
+    for &(b, v) in &MADD_BASE_VOWELS {
+        if b == ch {
+            return Some(v);
+        }
+    }
+    None
 }
 
 pub fn build_held_family_tables(token2id: &HashMap<String, i32>) -> HeldTables {
     let mut families: HashMap<i32, Vec<i32>> = HashMap::new();
     let mut sustained: HashSet<i32> = HashSet::new();
-    let mut long_madd: HashMap<i32, String> = HashMap::new();
+    let mut madd_vowel: HashMap<i32, char> = HashMap::new();
+    let mut plosive_geminate_ids: HashSet<i32> = HashSet::new();
+    let mut madd_groups: HashMap<char, Vec<i32>> = HashMap::new();
+    for &(base, _) in &MADD_BASE_VOWELS {
+        madd_groups.insert(base, Vec::new());
+    }
 
-    for (vowel, madd_tokens) in MADD_VOWEL_SPECS {
-        let grp: Vec<i32> = madd_tokens.iter().filter_map(|t| token2id.get(*t).copied()).collect();
-        for &tid in &grp {
-            families.insert(tid, grp.clone());
-            sustained.insert(tid);
+    for (tok, &tid) in token2id.iter() {
+        if tok.is_empty() || tok.starts_with('<') {
+            continue;
         }
-        for tok in madd_tokens.iter() {
-            if tok.chars().count() >= 4 {
-                if let Some(&id) = token2id.get(*tok) {
-                    long_madd.insert(id, (*vowel).to_string());
+        let stripped: Vec<char> = tok.chars().filter(|&c| c != 'ۜ').collect();
+        if !stripped.is_empty() {
+            if let Some(vowel) = madd_base_vowel(stripped[0]) {
+                if stripped.iter().all(|&c| c == stripped[0]) {
+                    let base = stripped[0];
+                    madd_groups.entry(base).or_default().push(tid);
+                    sustained.insert(tid);
+                    madd_vowel.insert(tid, vowel);
+                    continue;
                 }
+            }
+        }
+        let chars: Vec<char> = tok.chars().collect();
+        let is_gem = chars.len() >= 2 && chars[0] == chars[1];
+        if is_gem || tok.contains('ں') || tok.contains('۾') {
+            sustained.insert(tid);
+            if PLOSIVE_CONSONANTS.contains(&chars[0]) {
+                plosive_geminate_ids.insert(tid);
+            }
+        }
+    }
+
+    for grp in madd_groups.values() {
+        if grp.len() > 1 {
+            for &tid in grp {
+                families.insert(tid, grp.clone());
             }
         }
     }
 
     for (tok, &tid) in token2id.iter() {
-        if tok.starts_with('<') {
+        if tok.is_empty() || tok.starts_with('<') || families.contains_key(&tid) {
             continue;
         }
         let chars: Vec<char> = tok.chars().collect();
-        let is_gem = chars.len() >= 2 && chars[0] == chars[1];
-        if is_gem || tok.contains('\u{06ba}') || tok.contains('\u{06fe}') {
-            sustained.insert(tid);
-        }
-        if families.contains_key(&tid) || !is_gem {
-            continue;
-        }
-        let base = chars[0];
-        let mut grp = vec![tid];
-        let mut candidates: Vec<String> = vec![
-            base.to_string(),
-            format!("{base}{base}"),
-            format!("{base}{base}{base}"),
-        ];
-        let base_s = base.to_string();
-        if let Some((_, extra)) = GEMINATE_EXTRA_FAMILIES.iter().find(|(b, _)| *b == base_s.as_str()) {
-            for t in extra.iter() {
-                candidates.push((*t).to_string());
-            }
-        }
-        for extra in candidates {
-            if let Some(&eid) = token2id.get(&extra) {
-                if !grp.contains(&eid) {
-                    grp.push(eid);
+        if chars.len() >= 2 && chars[0] == chars[1] {
+            let base = chars[0];
+            let mut grp = vec![tid];
+            for extra in [format!("{base}{base}"), format!("{base}{base}{base}")] {
+                if let Some(&eid) = token2id.get(&extra) {
+                    if !grp.contains(&eid) {
+                        grp.push(eid);
+                    }
                 }
             }
-        }
-        if grp.len() > 1 {
-            families.insert(tid, grp);
+            if grp.len() > 1 {
+                families.insert(tid, grp);
+            }
         }
     }
-    HeldTables { families, sustained, long_madd }
+
+    HeldTables {
+        families,
+        sustained,
+        madd_vowel,
+        plosive_geminate_ids,
+    }
+}
+
+fn find_plosive_closure_offset(
+    rms10: &[f32],
+    rs0: usize,
+    span: usize,
+    min_k_frames: usize,
+    lookahead: f64,
+    frame_step: f64,
+    speech_p85: f64,
+) -> Option<usize> {
+    let n10 = rms10.len();
+    if span < 7 || n10 == 0 {
+        return None;
+    }
+    let base_idx = ri(((rs0 as f64 - lookahead) * frame_step) / 0.010);
+    let step10 = 1i64.max(ri(frame_step / 0.010));
+    if base_idx + (span as i64) * step10 <= 0 || base_idx >= n10 as i64 {
+        return None;
+    }
+    let mut f_rms: Vec<f64> = Vec::with_capacity(span);
+    for t in 0..span {
+        let i0 = 0i64.max((n10 as i64 - 1).min(base_idx + (t as i64) * step10)) as usize;
+        let i1 = (i0 + 1).max(n10.min((base_idx + ((t + 1) as i64) * step10).max(0) as usize));
+        f_rms.push(np::mean_f32(&rms10[i0..i1]) as f64);
+    }
+    let early_len = 2.max(span.saturating_sub(3));
+    let mut peak_early = f64::NEG_INFINITY;
+    for &v in &f_rms[..early_len] {
+        if v > peak_early {
+            peak_early = v;
+        }
+    }
+    if peak_early < speech_p85 - 8.0 {
+        return None;
+    }
+    let end_chk = if f_rms[span - 1] <= peak_early - 5.0 {
+        span - 1
+    } else {
+        span - 2
+    };
+    let mut t_c = end_chk as i64;
+    let lo_bound = min_k_frames.max(2) as i64;
+    while t_c >= lo_bound && f_rms[t_c as usize] <= peak_early - 6.5 {
+        t_c -= 1;
+    }
+    let c_start = (t_c + 1) as usize;
+    if c_start > end_chk || (span - c_start) < 3 || (end_chk - c_start + 1) < 3 {
+        return None;
+    }
+    let mut min_val = f64::INFINITY;
+    for &v in &f_rms[c_start..=end_chk] {
+        if v < min_val {
+            min_val = v;
+        }
+    }
+    if min_val <= peak_early - 9.0 && min_val >= speech_p85 - 22.0 {
+        return Some(c_start);
+    }
+    None
 }
 
 fn median_f64(v: &[f32]) -> f64 {
@@ -817,33 +890,127 @@ pub struct HeldSplitInput<'a> {
     pub id0: i32,
     pub id1: i32,
     pub tok0: &'a str,
+    pub tok1: &'a str,
     pub blank_id: i32,
     pub tables: &'a HeldTables,
+    pub rms10: &'a [f32],
+    pub speech_p85: f64,
+    pub lookahead: f64,
+    pub frame_step: f64,
 }
 
 pub fn find_logprob_held_split(inp: &HeldSplitInput) -> Option<usize> {
     let span = inp.limit - inp.rs0;
-    let mut g0: Vec<i32> = inp.tables.families.get(&inp.id0).cloned().unwrap_or(vec![inp.id0]);
-    let mut g1: Vec<i32> = inp.tables.families.get(&inp.id1).cloned().unwrap_or(vec![inp.id1]);
-    let s0: HashSet<i32> = g0.iter().copied().collect();
-    let s1: HashSet<i32> = g1.iter().copied().collect();
-    if s0 == s1 {
-        g0 = vec![inp.id0];
-        g1 = vec![inp.id1];
-    }
-    let mut pref: Vec<f64> = Vec::with_capacity(span);
-    let mut run = 0f64;
-    for t in 0..span {
-        let row = &inp.lp[(inp.rs0 + t) * inp.vocab..(inp.rs0 + t + 1) * inp.vocab];
-        let a = g0.iter().map(|&i| row[i as usize]).fold(f32::NEG_INFINITY, f32::max);
-        let b = g1.iter().map(|&i| row[i as usize]).fold(f32::NEG_INFINITY, f32::max);
-        run += b as f64 - a as f64;
-        pref.push(run);
-    }
     let min_k_frames: usize = if inp.rs_k < inp.rs0 as i32 { 1 } else { 2 };
     if min_k_frames >= span {
         return None;
     }
+
+    let is_sust1 = inp.tables.sustained.contains(&inp.id1);
+    let is_madd0 = inp.tables.madd_vowel.contains_key(&inp.id0);
+
+    // Never allow g0 to contain id1 or its equivalents (e.g., ممممِ -> ۾۾۾).
+    let raw_g0: Vec<i32> = inp
+        .tables
+        .families
+        .get(&inp.id0)
+        .cloned()
+        .unwrap_or_else(|| vec![inp.id0]);
+    let raw_g1: Vec<i32> = inp
+        .tables
+        .families
+        .get(&inp.id1)
+        .cloned()
+        .unwrap_or_else(|| vec![inp.id1]);
+    let g1: Vec<i32> = {
+        let v: Vec<i32> = raw_g1.into_iter().filter(|&x| x != inp.id0).collect();
+        if v.is_empty() { vec![inp.id1] } else { v }
+    };
+    let g0: Vec<i32> = {
+        let v: Vec<i32> = raw_g0.into_iter().filter(|x| !g1.contains(x)).collect();
+        if v.is_empty() { vec![inp.id0] } else { v }
+    };
+
+    let mut lp0: Vec<f64> = Vec::with_capacity(span);
+    let mut lp1: Vec<f64> = Vec::with_capacity(span);
+    let mut raw_lp0: Vec<f64> = Vec::with_capacity(span);
+    let mut margin0: Vec<f64> = Vec::with_capacity(span);
+    let mut top_nb_ids: Vec<i32> = Vec::with_capacity(span);
+
+    for t in 0..span {
+        let row = &inp.lp[(inp.rs0 + t) * inp.vocab..(inp.rs0 + t + 1) * inp.vocab];
+        let a = g0.iter().map(|&i| row[i as usize]).fold(f32::NEG_INFINITY, f32::max) as f64;
+        let b = g1.iter().map(|&i| row[i as usize]).fold(f32::NEG_INFINITY, f32::max) as f64;
+        lp0.push(a);
+        lp1.push(b);
+
+        let r0 = row[inp.id0 as usize] as f64;
+        raw_lp0.push(r0);
+
+        let mut max_nb = -1e9f64;
+        let mut best_c = 0i32;
+        for c in 0..inp.vocab {
+            let v = if c as i32 == inp.blank_id { -1e9f64 } else { row[c] as f64 };
+            if v > max_nb {
+                max_nb = v;
+                best_c = c as i32;
+            }
+        }
+        top_nb_ids.push(best_c);
+        margin0.push(r0 - max_nb);
+    }
+
+    let closure_off: Option<usize> = if inp.tables.plosive_geminate_ids.contains(&inp.id1) {
+        find_plosive_closure_offset(
+            inp.rms10,
+            inp.rs0,
+            span,
+            min_k_frames,
+            inp.lookahead,
+            inp.frame_step,
+            inp.speech_p85,
+        )
+    } else {
+        None
+    };
+
+    // Short non-sustained CV (or post-release plosive geminate) transitioning into any pure Madd
+    // of its own vowel cannot hold for >=280ms without a pause.
+    if let Some(&req_vowel) = inp.tables.madd_vowel.get(&inp.id1) {
+        let is_non_sust_or_plos = !inp.tables.sustained.contains(&inp.id0)
+            || inp.tables.plosive_geminate_ids.contains(&inp.id0);
+        if is_non_sust_or_plos && inp.tok0.contains(req_vowel) && span >= 7 {
+            let mut last_strong: i64 = -1;
+            for t in min_k_frames..span {
+                let blank_lp = inp.lp[(inp.rs0 + t) * inp.vocab + inp.blank_id as usize] as f64;
+                if raw_lp0[t] >= -6.0 || blank_lp < -0.5 {
+                    last_strong = t as i64;
+                }
+            }
+            let bonus = if inp.rs_k == inp.rs0 as i32 && span >= 8 { 1usize } else { 0usize };
+            let mut cv_off = (min_k_frames + bonus).max((last_strong + 1).max(0) as usize);
+            cv_off = cv_off.min(span - 4);
+            if last_strong < (span as i64 - 4) && (span - cv_off) >= 4 {
+                if let Some(co) = closure_off {
+                    if co < cv_off {
+                        return Some(inp.rs0 + co);
+                    }
+                }
+                return Some(inp.rs0 + cv_off);
+            }
+        }
+    }
+
+    let mut diff: Vec<f64> = Vec::with_capacity(span);
+    let mut pref: Vec<f64> = Vec::with_capacity(span);
+    let mut run = 0f64;
+    for t in 0..span {
+        let d = lp1[t] - lp0[t];
+        diff.push(d);
+        run += d;
+        pref.push(run);
+    }
+
     let mut best_off = min_k_frames;
     let mut best = f64::INFINITY;
     for j in (min_k_frames - 1)..span {
@@ -852,30 +1019,95 @@ pub fn find_logprob_held_split(inp: &HeldSplitInput) -> Option<usize> {
             best_off = min_k_frames + (j - (min_k_frames - 1));
         }
     }
-    let held_len = span - best_off;
-    let req_held = if inp.tables.sustained.contains(&inp.id1) { 3 } else { 8 };
-    let gain = pref[span - 1] - pref[best_off - 1];
-    if held_len >= req_held && gain > 0.0 {
-        return Some(inp.rs0 + best_off);
+    let mut held_len = span - best_off;
+    let mut gain = pref[span - 1] - pref[best_off - 1];
+
+    // Re-anchor past the last genuine dominance pulse of token k.
+    let anchor_lp_thr = if is_sust1 && !is_madd0 { -8.0 } else { -12.0 };
+    let mut last_id0_dom: i64 = -1;
+    for t in best_off..span.saturating_sub(1) {
+        if margin0[t] >= -0.25 && (raw_lp0[t] >= anchor_lp_thr || (is_madd0 && raw_lp0[t] > lp1[t] + 0.5)) {
+            last_id0_dom = t as i64;
+        }
     }
-    if let Some(vowel) = inp.tables.long_madd.get(&inp.id1) {
-        if !inp.tables.sustained.contains(&inp.id0) && inp.tok0.contains(vowel.as_str()) && span >= 10 {
-            let mut off = 3usize;
-            while off < span {
-                let row = &inp.lp[(inp.rs0 + off) * inp.vocab..(inp.rs0 + off + 1) * inp.vocab];
-                let sub_lp0 = row[inp.id0 as usize];
-                let blank_lp = row[inp.blank_id as usize];
-                if !(sub_lp0 >= -4.0 || blank_lp < -0.5) {
-                    break;
-                }
-                off += 1;
+    if last_id0_dom >= best_off as i64 {
+        let anchor = min_k_frames.max((last_id0_dom + 1) as usize);
+        if anchor < span {
+            let mut sp = vec![0.0f64; span - anchor + 1];
+            let mut srun = 0.0f64;
+            for (i, &d) in diff[anchor..].iter().enumerate() {
+                srun += d;
+                sp[i + 1] = srun;
             }
-            if span - off >= 5 {
-                return Some(inp.rs0 + off);
+            let mut bi = 0usize;
+            for i in 1..(sp.len() - 1) {
+                if sp[i] < sp[bi] {
+                    bi = i;
+                }
+            }
+            best_off = anchor + bi;
+            held_len = span - best_off;
+            gain = sp[sp.len() - 1] - sp[bi];
+        } else {
+            gain = 0.0;
+        }
+    }
+
+    let is_post_madd_continuant = is_madd0
+        && !is_sust1
+        && inp.tok1.chars().count() == 1
+        && held_len >= 5
+        && top_nb_ids[best_off..].iter().filter(|&&id| id == inp.id1).count() >= held_len - 1
+        && (gain / held_len as f64) >= 1.5;
+
+    let min_sustained_held = 3usize;
+    let min_other_held = 8usize;
+    let req_held = if is_sust1 {
+        min_sustained_held
+    } else if is_post_madd_continuant {
+        5
+    } else {
+        min_other_held
+    };
+    let dp_off: Option<usize> = if held_len >= req_held && gain > 0.0 {
+        Some(best_off)
+    } else {
+        None
+    };
+
+    // General non-blank exit for sustained tokens when an intermediate anticipated consonant
+    // dominates the blank plateau before id1 spikes.
+    let mut exit_off: Option<usize> = None;
+    if is_sust1 && (dp_off.is_none() || ((span - dp_off.unwrap()) <= 4 && dp_off.unwrap() > min_k_frames + 2)) {
+        let mut t = span as i64 - 1;
+        while t >= min_k_frames as i64 {
+            if margin0[t as usize] >= -0.35 || raw_lp0[t as usize] > -12.0 {
+                break;
+            }
+            t -= 1;
+        }
+        let cand = (t + 1) as usize;
+        if (span - cand) >= min_sustained_held && (dp_off.is_none() || cand < dp_off.unwrap()) {
+            let sum_m: f64 = margin0[cand..].iter().sum();
+            let mean_m = sum_m / (span - cand) as f64;
+            if mean_m <= -1.2 {
+                exit_off = Some(cand);
             }
         }
     }
-    None
+
+    let mut best_cand: Option<usize> = None;
+    for cand in [dp_off, exit_off, closure_off] {
+        if let Some(x) = cand {
+            if x >= min_k_frames && x < span {
+                best_cand = Some(match best_cand {
+                    None => x,
+                    Some(prev) => prev.min(x),
+                });
+            }
+        }
+    }
+    best_cand.map(|x| inp.rs0 + x)
 }
 
 pub fn apply_logprob_held_blank(
@@ -897,13 +1129,14 @@ pub fn apply_logprob_held_blank(
         return;
     }
     let tables = build_held_family_tables(token2id);
-    let (rms_db, speech_p85) = if !audio.is_empty() {
+    let (rms_db, rms10, speech_p85) = if !audio.is_empty() {
         let r = frame_rms_db(audio, frame_step, SR_F);
+        let r10 = frame_rms_db(audio, 0.010, SR_F);
         let mut c = r.clone();
         let p = if r.is_empty() { -20.0 } else { np::percentile_linear(&mut c, 85.0) as f64 };
-        (r, p)
+        (r, r10, p)
     } else {
-        (Vec::new(), -20.0)
+        (Vec::new(), Vec::new(), -20.0)
     };
     let orig_starts = raw_starts.to_vec();
     for k in 0..n - 1 {
@@ -913,12 +1146,39 @@ pub fn apply_logprob_held_blank(
             continue;
         }
         let limit = (rs1 as usize).min(total_frames);
-        if raw_ends[k] as usize != limit || (limit as i32 - rs0) < 5 {
+        let span = limit.saturating_sub(rs0 as usize);
+        if span < 5 {
             continue;
         }
         let id0 = token_ids[k];
         let id1 = token_ids[k + 1];
         if id0 == id1 || id0 == blank_id || id1 == blank_id {
+            continue;
+        }
+        if raw_ends[k] as usize != limit {
+            // Acoustic refinement trimmed at a pause valley; only recover brief plosive stop
+            // closures (e.g. قّ after Madd) falsely flagged by VAD near release.
+            if tables.plosive_geminate_ids.contains(&id1)
+                && (limit as i32 - raw_ends[k]) > 0
+                && (limit as i32 - raw_ends[k]) <= 4
+                && span >= 7
+            {
+                let min_k = if raw_starts[k] < rs0 { 1 } else { 2 };
+                if let Some(c_off) = find_plosive_closure_offset(
+                    &rms10,
+                    rs0 as usize,
+                    span,
+                    min_k,
+                    lookahead,
+                    frame_step,
+                    speech_p85,
+                ) {
+                    if (rs0 as usize + c_off) <= raw_ends[k] as usize {
+                        raw_ends[k] = (rs0 as usize + c_off) as i32;
+                        raw_starts[k + 1] = (rs0 as usize + c_off) as i32;
+                    }
+                }
+            }
             continue;
         }
         let split = find_logprob_held_split(&HeldSplitInput {
@@ -930,8 +1190,13 @@ pub fn apply_logprob_held_blank(
             id0,
             id1,
             tok0: phonemes[k].as_str(),
+            tok1: phonemes[k + 1].as_str(),
             blank_id,
             tables: &tables,
+            rms10: &rms10,
+            speech_p85,
+            lookahead,
+            frame_step,
         });
         let split_f = match split {
             Some(v) if (rs0 as usize) < v && v < limit => v,
@@ -943,6 +1208,110 @@ pub fn apply_logprob_held_blank(
         }
         raw_ends[k] = split_f as i32;
         raw_starts[k + 1] = split_f as i32;
+    }
+}
+
+const POST_PAUSE_FRICATIVE_CONSONANTS: [char; 7] = ['ف', 'ث', 'خ', 'ح', 'ش', 'ص', 'س'];
+const POST_PAUSE_FRICATIVE_VOWELS: [char; 3] = ['\u{064e}', '\u{064f}', '\u{0650}'];
+
+#[allow(clippy::too_many_arguments)]
+pub fn apply_post_pause_fricative_logprob_pullback(
+    s_secs: &mut [f64],
+    base_s_secs: &mut [f64],
+    e_secs: &[f64],
+    lp: &[f32],
+    phonemes: &[String],
+    token2id: &HashMap<String, i32>,
+    blank_id: i32,
+    vocab: usize,
+    total_frames: usize,
+    lookahead: f64,
+    frame_step: f64,
+) {
+    if lp.is_empty() || vocab == 0 || token2id.is_empty() || phonemes.len() != s_secs.len() {
+        return;
+    }
+    let use_slice = blank_id == (vocab as i32) - 1;
+    let lookahead_s = lookahead * frame_step;
+    let n = phonemes.len();
+
+    let top_nb = |fi: usize| -> (i32, f64) {
+        let row = &lp[fi * vocab..(fi + 1) * vocab];
+        let limit = if use_slice { blank_id as usize } else { vocab };
+        let mut bk = 0usize;
+        let mut best = f64::NEG_INFINITY;
+        for c in 0..limit {
+            let v = if !use_slice && c as i32 == blank_id {
+                -1e9f64
+            } else {
+                row[c] as f64
+            };
+            if v > best {
+                best = v;
+                bk = c;
+            }
+        }
+        (bk as i32, best)
+    };
+
+    for k in 0..n {
+        let ph_chars: Vec<char> = phonemes[k].chars().collect();
+        if ph_chars.len() != 2
+            || !POST_PAUSE_FRICATIVE_CONSONANTS.contains(&ph_chars[0])
+            || !POST_PAUSE_FRICATIVE_VOWELS.contains(&ph_chars[1])
+        {
+            continue;
+        }
+        let prev_e = if k == 0 { 0.0 } else { e_secs[k - 1] };
+        let cur_s = s_secs[k];
+        if k > 0 && cur_s - prev_e < 0.16 {
+            continue;
+        }
+        let base_s_key = ph_chars[0].to_string();
+        let base_id = match token2id.get(&base_s_key) {
+            Some(&id) if id != blank_id => id,
+            _ => continue,
+        };
+        let ph_id = token2id.get(&phonemes[k]).copied();
+        let f_ws = ri((cur_s + lookahead_s) / frame_step);
+
+        let mut df = 1i64;
+        if f_ws - 1 >= 0 && (f_ws - 1) < total_frames as i64 {
+            if let Some(pid) = ph_id {
+                let (bk1, blp1) = top_nb((f_ws - 1) as usize);
+                if bk1 == pid && blp1 >= -12.0 {
+                    df = 2;
+                }
+            }
+        }
+
+        let mut earliest: Option<i64> = None;
+        let mut count = 0usize;
+        for step in df..8 {
+            let fi = f_ws - step;
+            if fi < 0 || fi >= total_frames as i64 {
+                break;
+            }
+            let (bk, blp) = top_nb(fi as usize);
+            if bk == base_id && blp >= -14.5 {
+                earliest = Some(fi);
+                count += 1;
+            } else {
+                break;
+            }
+        }
+
+        if count >= 2 {
+            if let Some(ei) = earliest {
+                let new_s = np::round_dec(ei as f64 * frame_step - lookahead_s, 3);
+                if (k == 0 || new_s > prev_e + 0.020) && new_s >= 0.0 && new_s < cur_s {
+                    s_secs[k] = new_s;
+                    if new_s < base_s_secs[k] {
+                        base_s_secs[k] = new_s;
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -1183,7 +1552,7 @@ pub fn run_pipeline(
     apply_acoustic_held_blank(&mut rs, &mut re_, total_frames, lookahead, frame_step, audio, pauses);
     let acoustic_starts = rs.clone();
     let acoustic_ends = re_.clone();
-    let (base_s, base_e) = finalize_aligned_times(&rs, &re_, lookahead, frame_step, true, audio, names);
+    let (mut base_s, base_e) = finalize_aligned_times(&rs, &re_, lookahead, frame_step, true, audio, names);
     let rs_pre = rs.clone();
     apply_logprob_held_blank(
         &mut rs,
@@ -1212,6 +1581,19 @@ pub fn run_pipeline(
             }
         }
     }
+    apply_post_pause_fricative_logprob_pullback(
+        &mut s_secs,
+        &mut base_s,
+        &e_secs,
+        logprobs,
+        names,
+        token2id,
+        blank_id,
+        vocab,
+        total_frames,
+        lookahead,
+        frame_step,
+    );
     let pk_secs: Vec<f64> = peak_frames
         .iter()
         .map(|&f| ((f as f64 - lookahead) * frame_step).max(0.0))
@@ -1402,31 +1784,35 @@ pub fn find_idgham_release_boundary(
     let sub = &feats[..hi_f * 23];
     let best_t = solve_2seg_sse(sub, 23);
 
-    if is_nasal && f0 >= 2 {
-        let fpre = extract_40ms_logmel(audio, f0 - 2, f0 + 1, frame_step)?;
-        let npf = fpre.len() / 23;
-        if npf >= 3 {
-            let pre_rise = crate::np::mean_f32(&fpre[2 * 23 + 3..2 * 23 + 18])
-                - crate::np::mean_f32(&fpre[3..18]);
-            let left = &sub[..best_t * 23];
-            let right = &sub[best_t * 23..];
-            let mut lv: Vec<f32> = Vec::with_capacity(left.len() / 23 * 15);
-            for f in 0..left.len() / 23 {
-                for c in 3..18 {
-                    lv.push(left[f * 23 + c]);
-                }
+    if is_nasal {
+        let left = &sub[..best_t * 23];
+        let right = &sub[best_t * 23..];
+        let mut lv: Vec<f32> = Vec::with_capacity(left.len() / 23 * 15);
+        for f in 0..left.len() / 23 {
+            for c in 3..18 {
+                lv.push(left[f * 23 + c]);
             }
-            let mut rv: Vec<f32> = Vec::with_capacity(right.len() / 23 * 15);
-            for f in 0..right.len() / 23 {
-                for c in 3..18 {
-                    rv.push(right[f * 23 + c]);
-                }
+        }
+        let mut rv: Vec<f32> = Vec::with_capacity(right.len() / 23 * 15);
+        for f in 0..right.len() / 23 {
+            for c in 3..18 {
+                rv.push(right[f * 23 + c]);
             }
-            let vd_left = crate::np::mean_f32(&lv);
-            let vd_right = crate::np::mean_f32(&rv);
-            let vd_mid = vd_right - vd_left;
-            if pre_rise >= 0.60 && vd_mid <= 0.30 {
-                return None;
+        }
+        let vd_mid = crate::np::mean_f32(&rv) - crate::np::mean_f32(&lv);
+        if kp == 0 && (vs[0] - vs[nf - 1]) >= 0.60 && vd_mid <= -0.45 {
+            return None;
+        }
+        if f0 >= 2 {
+            if let Some(fpre) = extract_40ms_logmel(audio, f0 - 2, f0 + 1, frame_step) {
+                let npf = fpre.len() / 23;
+                if npf >= 3 {
+                    let pre_rise = crate::np::mean_f32(&fpre[2 * 23 + 3..2 * 23 + 18])
+                        - crate::np::mean_f32(&fpre[3..18]);
+                    if pre_rise >= 0.60 && vd_mid <= 0.30 {
+                        return None;
+                    }
+                }
             }
         }
     }

@@ -126,11 +126,15 @@ impl SurahReferenceData {
     }
 }
 
-pub fn load_verses(path: &str) -> serde_json::Map<String, serde_json::Value> {
-    let txt = fs::read_to_string(path).unwrap();
-    let v: serde_json::Value = serde_json::from_str(&txt).unwrap();
-    match v.get("verses") {
+pub fn load_verses_from_str(txt: &str) -> Result<serde_json::Map<String, serde_json::Value>, String> {
+    let v: serde_json::Value = serde_json::from_str(txt).map_err(|e| format!("verses json: {e}"))?;
+    Ok(match v.get("verses") {
         Some(serde_json::Value::Object(m)) => m.clone(),
         _ => v.as_object().cloned().unwrap_or_default(),
-    }
+    })
+}
+
+pub fn load_verses(path: &str) -> serde_json::Map<String, serde_json::Value> {
+    let txt = fs::read_to_string(path).unwrap();
+    load_verses_from_str(&txt).unwrap()
 }

@@ -143,6 +143,33 @@ impl QiraatMapper {
             .get(key.as_str())
             .cloned()
             .unwrap_or((KUFI, "hafs"));
+        if system == KUFI {
+            return Self::load_from_str(qiraat, None, None);
+        }
+        let path = format!("{data_dir}/mappings/{prefix}.json");
+        let txt = std::fs::read_to_string(&path)
+            .map_err(|e| format!("mapping file for qiraat '{key}' not found at {path}: {e}"))?;
+        let surah_info_txt = std::fs::read_to_string(format!("{data_dir}/surah_info.json")).ok();
+        Self::load_from_str(qiraat, Some(&txt), surah_info_txt.as_deref())
+    }
+
+    pub fn mapping_prefix(qiraat: &str) -> &'static str {
+        let key = normalize_qiraat_name(qiraat);
+        let reg = registry();
+        reg.get(key.as_str()).map(|&(_, p)| p).unwrap_or("hafs")
+    }
+
+    pub fn load_from_str(
+        qiraat: &str,
+        mapping_json: Option<&str>,
+        surah_info_json: Option<&str>,
+    ) -> Result<Self, String> {
+        let key = normalize_qiraat_name(qiraat);
+        let reg = registry();
+        let (system, _prefix) = reg
+            .get(key.as_str())
+            .cloned()
+            .unwrap_or((KUFI, "hafs"));
         let mut m = Self {
             qiraat: key.clone(),
             system: system.to_string(),
@@ -157,29 +184,27 @@ impl QiraatMapper {
         if m.is_identity {
             return Ok(m);
         }
-        let path = format!("{data_dir}/mappings/{prefix}.json");
-        let txt = std::fs::read_to_string(&path)
-            .map_err(|e| format!("mapping file for qiraat '{key}' not found at {path}: {e}"))?;
-        let data: Value = serde_json::from_str(&txt).map_err(|e| format!("mapping json: {e}"))?;
-        m.init_data(&data, data_dir);
+        let txt = mapping_json
+            .ok_or_else(|| format!("mapping json required for qiraat '{key}'"))?;
+        let data: Value = serde_json::from_str(txt).map_err(|e| format!("mapping json: {e}"))?;
+        let surah_info: Option<Value> = surah_info_json.and_then(|s| serde_json::from_str(s).ok());
+        m.init_data_value(&data, surah_info.as_ref());
         Ok(m)
     }
 
-    fn init_data(&mut self, data: &Value, data_dir: &str) {
-        if let Ok(txt) = std::fs::read_to_string(format!("{data_dir}/surah_info.json")) {
-            if let Ok(info) = serde_json::from_str::<Value>(&txt) {
-                if let Some(obj) = info.as_object() {
-                    for (s_str, s_obj) in obj.iter() {
-                        let s_num: i64 = match s_str.parse() {
-                            Ok(v) => v,
-                            Err(_) => continue,
-                        };
-                        if let Some(verses) = s_obj.get("verses").and_then(|v| v.as_array()) {
-                            for v_obj in verses {
-                                let verse = v_obj.get("verse").and_then(|v| v.as_i64()).unwrap_or(0);
-                                let nw = v_obj.get("num_words").and_then(|v| v.as_i64()).unwrap_or(0);
-                                self.hafs_word_counts.insert((s_num, verse), nw);
-                            }
+    fn init_data_value(&mut self, data: &Value, surah_info: Option<&Value>) {
+        if let Some(info) = surah_info {
+            if let Some(obj) = info.as_object() {
+                for (s_str, s_obj) in obj.iter() {
+                    let s_num: i64 = match s_str.parse() {
+                        Ok(v) => v,
+                        Err(_) => continue,
+                    };
+                    if let Some(verses) = s_obj.get("verses").and_then(|v| v.as_array()) {
+                        for v_obj in verses {
+                            let verse = v_obj.get("verse").and_then(|v| v.as_i64()).unwrap_or(0);
+                            let nw = v_obj.get("num_words").and_then(|v| v.as_i64()).unwrap_or(0);
+                            self.hafs_word_counts.insert((s_num, verse), nw);
                         }
                     }
                 }
@@ -694,6 +719,20 @@ fn merge_adjacent_same_ayah(segments: Vec<Value>) -> Vec<Value> {
         i += 1;
     }
     merged
+}
+
+/// Apply the qiraat mapping from in-memory JSON strings.
+pub fn apply_from_str(
+    segments: &[Value],
+    qiraat: &str,
+    mapping_json: Option<&str>,
+    surah_info_json: Option<&str>,
+) -> Result<Vec<Value>, String> {
+    let mapper = QiraatMapper::load_from_str(qiraat, mapping_json, surah_info_json)?;
+    if mapper.is_identity {
+        return Ok(segments.to_vec());
+    }
+    Ok(mapper.remap_segments(segments))
 }
 
 /// Apply the qiraat mapping to a segment list when the requested qiraat is not Hafs.

@@ -9,16 +9,26 @@ pub mod audio;
 #[cfg(target_arch = "wasm32")]
 pub mod audio_wasm;
 pub mod config;
+pub mod dephonemizer;
 pub mod matching;
+pub mod minimal_export;
 pub mod models;
 pub mod np;
+#[cfg(feature = "native")]
 pub mod pipeline;
+pub mod quran_phonetizer;
+pub mod quran_phonetizer_rules;
 pub mod state_specs;
 pub mod tables;
 pub mod transcriber;
 pub mod vad;
+#[cfg(feature = "native")]
 pub mod worker;
 
+#[cfg(feature = "native")]
 pub mod ffi;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(feature = "native", not(target_arch = "wasm32")))]
 pub mod serve;
+
+#[cfg(feature = "wasm")]
+pub mod wasm;

@@ -9,6 +9,7 @@ use crate::audio;
 #[cfg(target_arch = "wasm32")]
 use crate::audio_wasm as audio;
 use crate::config;
+use crate::dephonemizer;
 use crate::matching;
 use crate::models;
 use crate::np;
@@ -27,6 +28,7 @@ pub struct Config {
     pub blank_penalty: f32,
     pub qiraat: String,
     pub progress: bool,
+    pub enable_letters: bool,
 }
 
 fn emit_progress(v: serde_json::Value) {
@@ -101,8 +103,8 @@ pub fn run_audio(audio: &[f32], cfg: &Config) -> Result<Vec<(String, serde_json:
     let mut last_prog = asr_start;
     let n_segs_all = res.segments.len().max(1);
     for (seg_i, seg) in res.segments.iter().enumerate() {
-        let s_fb = ((seg.padded_start * 100.0).round().max(0.0)) as usize;
-        let e_fb = (((seg.padded_end * 100.0).round()) as usize).min(total_fb);
+        let s_fb = (seg.padded_start * 100.0).round_ties_even().max(0.0) as usize;
+        let e_fb = ((seg.padded_end * 100.0).round_ties_even().max(0.0) as usize).min(total_fb);
         let feats = if e_fb > s_fb {
             fb[s_fb * transcriber::NUM_BINS..e_fb * transcriber::NUM_BINS].to_vec()
         } else {
@@ -226,7 +228,7 @@ pub fn run_audio(audio: &[f32], cfg: &Config) -> Result<Vec<(String, serde_json:
         emit_progress(serde_json::json!({"stage": "matching", "percent": 0.0, "message": "Matching verses"}));
     }
     let t_match = std::time::Instant::now();
-    let (segs, _sections) = matching::pipeline::match_segments(
+    let (segs, _sections) = matching::pipeline::match_segments_full(
         &mtoks,
         audio,
         &held_starts,
@@ -237,12 +239,31 @@ pub fn run_audio(audio: &[f32], cfg: &Config) -> Result<Vec<(String, serde_json:
         &mcfg,
         None,
         None,
+        &asm.logprobs,
+        asm.vocab,
+        &map,
+        b_id,
+        6.375,
     );
     if cfg.progress {
         emit_progress(serde_json::json!({"stage": "matching", "percent": 100.0, "elapsed": np::round_dec(t_match.elapsed().as_secs_f64(), 2)}));
     }
-    let segs = matching::qiraat::apply(&segs, &cfg.qiraat, &cfg.data_dir)
+    let mut segs = matching::qiraat::apply(&segs, &cfg.qiraat, &cfg.data_dir)
         .map_err(|e| format!("qiraat error: {e}"))?;
 
-    models::build_all(dur, &raw_phonemes, &res.pauses, &rec, rec_time_s, &pl.tokens, &segs)
+    if cfg.enable_letters {
+        dephonemizer::populate_letter_timings(&mut segs, &verses);
+    }
+
+    models::build_all(
+        dur,
+        &raw_phonemes,
+        &res.pauses,
+        &rec,
+        rec_time_s,
+        &pl.tokens,
+        &segs,
+        &cfg.qiraat,
+        Some(&verses),
+    )
 }

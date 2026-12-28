@@ -83,6 +83,11 @@ fn word_dict(w: &Value) -> Value {
         "phonemes".into(),
         w.get("phonemes").cloned().unwrap_or(json!([])),
     );
+    if let Some(letters) = w.get("letters") {
+        if !letters.is_null() {
+            d.insert("letters".into(), letters.clone());
+        }
+    }
     if w.get("is_repetition").and_then(|v| v.as_bool()).unwrap_or(false) {
         d.insert("is_repetition".into(), json!(true));
     }
@@ -184,28 +189,68 @@ pub(crate) fn segment_dict(seg: &Value) -> Value {
     Value::Object(d)
 }
 
-fn output_dict(segments: &[Value]) -> Value {
-    let mut blocks: Vec<(i64, Vec<Value>, Option<Value>)> = Vec::new();
+fn merge_block_intros(intros: &[Value]) -> Option<Value> {
+    if intros.is_empty() {
+        return None;
+    }
+    if intros.len() == 1 {
+        return Some(intros[0].clone());
+    }
+    let mut merged_words: Vec<Value> = Vec::new();
+    let mut starts: Vec<f64> = Vec::new();
+    let mut ends: Vec<f64> = Vec::new();
+    for intro in intros {
+        if let Some(arr) = intro.get("words").and_then(|v| v.as_array()) {
+            merged_words.extend(arr.iter().cloned());
+        }
+        if let Some(s) = intro.get("start").and_then(|v| v.as_f64()) {
+            starts.push(s);
+        }
+        if let Some(e) = intro.get("end").and_then(|v| v.as_f64()) {
+            ends.push(e);
+        }
+    }
+    merged_words.sort_by(|a, b| {
+        let sa = a.get("start").and_then(|v| v.as_f64()).unwrap_or(0.0);
+        let sb = b.get("start").and_then(|v| v.as_f64()).unwrap_or(0.0);
+        sa.partial_cmp(&sb).unwrap_or(std::cmp::Ordering::Equal)
+    });
+    let mut m = Map::new();
+    m.insert("words".into(), Value::Array(merged_words));
+    if let Some(min_s) = starts.iter().cloned().reduce(f64::min) {
+        m.insert("start".into(), json!(min_s));
+    }
+    if let Some(max_e) = ends.iter().cloned().reduce(f64::max) {
+        m.insert("end".into(), json!(max_e));
+    }
+    Some(Value::Object(m))
+}
+
+pub fn output_dict(segments: &[Value]) -> Value {
+    let mut blocks: Vec<(i64, Vec<Value>, Vec<Value>)> = Vec::new();
     for seg in segments {
         let k = seg.get("surah_number").and_then(|v| v.as_i64()).unwrap_or(1);
         let intro = seg.get("intro").filter(|v| !v.is_null()).cloned();
         match blocks.last_mut() {
             Some(last) if last.0 == k => {
                 last.1.push(segment_dict(seg));
-                if last.2.is_none() {
-                    last.2 = intro;
+                if let Some(i) = intro {
+                    last.2.push(i);
                 }
             }
-            _ => blocks.push((k, vec![segment_dict(seg)], intro)),
+            _ => {
+                let intros = intro.into_iter().collect();
+                blocks.push((k, vec![segment_dict(seg)], intros));
+            }
         }
     }
     let surahs: Vec<Value> = blocks
         .iter()
-        .map(|(k, ayahs, intro)| {
+        .map(|(k, ayahs, intros)| {
             let mut m = Map::new();
             m.insert("surah".into(), json!(k));
-            if let Some(i) = intro {
-                m.insert("intro".into(), i.clone());
+            if let Some(i) = merge_block_intros(intros) {
+                m.insert("intro".into(), i);
             }
             m.insert("ayahs".into(), Value::Array(ayahs.clone()));
             Value::Object(m)
@@ -222,6 +267,8 @@ pub fn build_all(
     rec_time_s: f64,
     tokens: &[Value],
     segments: &[Value],
+    qiraat: &str,
+    verses: Option<&Map<String, Value>>,
 ) -> Result<Vec<(String, Value)>, String> {
     let dur3 = r3(dur);
     let mut out: Vec<(String, Value)> = Vec::new();
@@ -289,24 +336,38 @@ pub fn build_all(
     out.push(("ctc_aligned_phonemes.json".to_string(), doc));
 
     let doc = output_dict(segments);
-    out.push(("output.json".to_string(), doc));
-
     let qc = serde_json::json!({
         "segments": crate::models::qurancaption_segments(segments, 0.0),
     });
+
+    if qiraat.trim().is_empty() || qiraat.trim().eq_ignore_ascii_case("hafs") {
+        if let Some(v) = verses {
+            match crate::minimal_export::encode_minimal_timings(&doc, v) {
+                Ok(min_doc) => out.push(("output_min.json".to_string(), min_doc)),
+                Err(e) => eprintln!("warning: skipping output_min.json: {e}"),
+            }
+        }
+    }
+
+    out.push(("output.json".to_string(), doc));
     out.push(("qurancaption_segments.json".to_string(), qc));
 
     Ok(out)
 }
 
 /// Writes the artifacts returned by `build_all` into `dir` and returns the paths.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn write_all(dir: &str, arts: &[(String, Value)]) -> Result<Vec<String>, String> {
     fs::create_dir_all(dir).map_err(|e| format!("mkdir {dir}: {e}"))?;
     let mut written: Vec<String> = Vec::new();
     for (name, doc) in arts {
         let p = format!("{dir}/{name}");
-        fs::write(&p, serde_json::to_string_pretty(doc).map_err(|e| e.to_string())?)
-            .map_err(|e| e.to_string())?;
+        let body = if name == "output_min.json" {
+            serde_json::to_string(doc).map_err(|e| e.to_string())?
+        } else {
+            serde_json::to_string_pretty(doc).map_err(|e| e.to_string())?
+        };
+        fs::write(&p, body).map_err(|e| e.to_string())?;
         written.push(p);
     }
     for p in &written {

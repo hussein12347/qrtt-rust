@@ -203,6 +203,7 @@ pub fn align_and_package_ayahs(
     }
 
     let min_cov = cfg.min_word_coverage;
+    let mut skip_next_start_tok: i64 = -1;
 
     let mut matched_word_tokens: std::collections::BTreeMap<usize, Vec<Vec<Tok>>> =
         std::collections::BTreeMap::new();
@@ -211,8 +212,37 @@ pub fn align_and_package_ayahs(
 
     for (w, s_char, e_char) in word_passes {
         if e_char > s_char {
-            let t_s = char_to_tok[s_char as usize];
-            let t_e = char_to_tok[e_char as usize];
+            let mut t_s = char_to_tok[s_char as usize];
+            let mut t_e = char_to_tok[e_char as usize];
+            if skip_next_start_tok >= 0 {
+                if t_s as i64 == skip_next_start_tok && t_s + 1 <= t_e {
+                    t_s += 1;
+                }
+                skip_next_start_tok = -1;
+            }
+            if w >= 0 && (w as usize) < word_count {
+                let rw = &ref_data.words[w as usize];
+                if (e_char as usize) < m
+                    && t_e < total_tokens
+                    && char_to_tok[e_char as usize] == char_to_tok[(e_char - 1) as usize]
+                {
+                    let sph: Vec<char> = aligned_tokens[t_e].phoneme.chars().collect();
+                    if sph.len() == 2
+                        && AR_SHORT_VOWELS.contains(&sph[1])
+                        && sph[0] != sph[1]
+                        && rw.phoneme.ends_with(sph[0])
+                    {
+                        let w_next = char_word_map[e_char as usize];
+                        let next_starts = w_next >= 0
+                            && (w_next as usize) < word_count
+                            && ref_data.words[w_next as usize].phoneme.starts_with(sph[0]);
+                        if !next_starts {
+                            t_e += 1;
+                            skip_next_start_tok = char_to_tok[e_char as usize] as i64;
+                        }
+                    }
+                }
+            }
             if t_e > t_s && w >= 0 && (w as usize) < word_count {
                 let wu = w as usize;
                 let rw = &ref_data.words[wu];
@@ -744,16 +774,18 @@ const TANWEEN: [char; 3] = ['\u{64b}', '\u{64c}', '\u{64d}'];
 const TANWEEN_MARKS: [char; 3] = ['\u{64b}', '\u{64c}', '\u{64d}'];
 const SUKUN_MARKS: [char; 2] = ['\u{652}', '\u{6e1}'];
 const HAMZAT_WASL: char = '\u{671}';
-const PURE_MADD_BASE: &str = "\u{627}\u{648}\u{64a}\u{649}\u{670}\u{6e5}\u{6e6}\u{640}";
+const PURE_MADD_BASE: &str = "\u{627}\u{648}\u{64a}\u{6e5}\u{6e6}\u{640}";
 
 const VOICELESS_OBSTRUENT_CONSONANTS: &str = "صخثكشفقسطتحس";
 const VOICELESS_FRICATIVE_CONSONANTS: &str = "فشصسثحخ";
+const PLOSIVE_ENDINGS: &str = "قتطكدبج";
 const CLOSING_ONSET_EXTRA: &str = "جمضظ";
 const STOP_FRIC_ENDINGS: &str = "تكقطدبجفسشخحذزثصضظ";
-const VOWEL_OR_MADD_ENDINGS: &str = "اوىۦۥ\u{64e}\u{64f}\u{650}";
+const VOWEL_OR_MADD_ENDINGS: &str = "اويۦۥ\u{64e}\u{64f}\u{650}";
 const VOICED_IKHFA_RELEASES: &str = "دطجذزظ";
 const SONORANT_MEL_ONSETS: &str = "ملنعيهرذز";
 const MADD_VOWEL_TOKENS: [&str; 6] = ["اا", "اااا", "ۦۦ", "ۦۦۦۦ", "ۥۥ", "ۥۥۥۥ"];
+const MADD_SUFFIX_TOKENS: [&str; 6] = ["اااا", "اا", "ۥۥۥۥ", "ۥۥ", "ۦۦۦۦ", "ۦۦ"];
 
 fn is_vowel_mark(c: char) -> bool {
     matches!(c as u32, 0x64e | 0x64f | 0x650 | 0x64b | 0x64c | 0x64d | 0x670)
@@ -1425,7 +1457,7 @@ fn find_10ms_closure_dip_entry(
         }
     }
     let pk_prev = tpeak(last, ps);
-    if pk_prev >= ps - 0.060 {
+    if pk_prev >= ps - 0.060 || (ps - pk_prev) >= 0.500 {
         return None;
     }
     let wstart = fnum(pw, "start");
@@ -1476,12 +1508,18 @@ fn find_10ms_ba_forward_dip_entry(
     drop_db: f64,
     max_push_s: f64,
 ) -> Option<f64> {
+    let ps = fnum(cw, "start");
+    let cend = fnum(cw, "end");
+    let pw_start = fnum(pw, "start");
+    if let Some(t_back) = find_10ms_closure_dip_entry(rms10, pw, ps, 5.5, 0.110, 8, "ب") {
+        if pw_start < t_back && t_back < cend {
+            return Some(t_back);
+        }
+    }
     if rms10.is_empty() {
         return None;
     }
     let nlen = rms10.len();
-    let ps = fnum(cw, "start");
-    let cend = fnum(cw, "end");
     let sa = ri((ps - 0.050) / 0.010).max(0) as usize;
     let sb = ri(ps / 0.010).min(nlen as i64).max(0) as usize;
     let ra = (sb + 1).min(nlen);
@@ -1652,7 +1690,7 @@ fn find_10ms_sonorant_mel_dip(
     };
     if (sbi as i64) - (enter_k as i64) >= 3 && (sbi - exit_k <= 5 || post_peak < left_m - 0.35) {
         let cand = r3((i0 + enter_k) as f64 * 0.010);
-        if wstart < cand && cand < cend && cand < ps {
+        if wstart < cand && cand < cend && cand < ps && (cand - pk_prev) >= 0.085 {
             return Some(cand);
         }
     }
@@ -2231,6 +2269,32 @@ pub fn refine_wasl_geminate_boundaries(
                         }
                     }
                 }
+            } else if gap > 0.02
+                && gap <= 0.14
+                && is_sequential_word_pair(segments, prev, cur, true)
+            {
+                let lph_ok = {
+                    let pw = wget(segments, prev);
+                    let pphs = phs(pw);
+                    if let Some(last) = pphs.last() {
+                        let lph = tph(last);
+                        let mut chs = lph.chars();
+                        if let (Some(c0), None) = (chs.next(), chs.next()) {
+                            PLOSIVE_ENDINGS.contains(c0)
+                        } else {
+                            false
+                        }
+                    } else {
+                        false
+                    }
+                };
+                if lph_ok {
+                    let f0 = (ri(pw_end / FRAME_STEP)).max(0) as usize;
+                    let f1 = ((ri(cw_start / FRAME_STEP)) + 1).min(rms_db.len() as i64).max(0) as usize;
+                    if f1 > f0 && (minv(&rms_db[f0..f1]) as f64) > global_p01 + 4.0 {
+                        set_contiguous_word_boundary(segments, prev, cur, cw_start);
+                    }
+                }
             }
             continue;
         }
@@ -2442,6 +2506,8 @@ pub fn refine_wasl_geminate_boundaries(
                     .unwrap_or(false))
             {
                 find_10ms_sonorant_mel_dip(audio, pw, cw, 0.90, 0.06)
+            } else if f0_ch == 'د' && lph_end_vowel_madd {
+                find_10ms_forward_dip_entry(audio, &rms10_db, pw, cw, false, 6.0, 0.140)
             } else {
                 None
             }
@@ -2490,4 +2556,681 @@ pub fn refine_wasl_geminate_boundaries(
 
     refine_pause_word_tails(segments, &linear, &rms10_db);
     restore_saved_intra_word_splits(segments, &saved_intra);
+}
+
+// ---------------------------------------------------------------------------
+// Finalization helpers (mirrors _finalize_segment_boundaries in matcher.py)
+// ---------------------------------------------------------------------------
+
+pub fn collect_linear_words(segments: &[Value]) -> Vec<WordRef> {
+    let mut linear: Vec<WordRef> = Vec::new();
+    for si in 0..segments.len() {
+        let nsub = segments[si]
+            .get("sub_segments")
+            .and_then(|v| v.as_array())
+            .map(|a| a.len())
+            .unwrap_or(0);
+        if nsub > 0 {
+            for s in 0..nsub {
+                let nw = segments[si]["sub_segments"][s]["words"]
+                    .as_array()
+                    .map(|a| a.len())
+                    .unwrap_or(0);
+                for w in 0..nw {
+                    linear.push(WordRef {
+                        seg: si,
+                        sub: Some(s),
+                        w,
+                    });
+                }
+            }
+        } else {
+            let nw = segments[si]["words"]
+                .as_array()
+                .map(|a| a.len())
+                .unwrap_or(0);
+            for w in 0..nw {
+                linear.push(WordRef {
+                    seg: si,
+                    sub: None,
+                    w,
+                });
+            }
+        }
+    }
+    linear
+}
+
+fn snapshot_trailing_phoneme_ends(segments: &[Value], linear: &[WordRef]) -> HashMap<WordRef, f64> {
+    let mut ends = HashMap::new();
+    for &r in linear {
+        if ends.contains_key(&r) {
+            continue;
+        }
+        let w = wget(segments, r);
+        if let Some(last) = phs(w).last() {
+            if let Some(e) = last.get("end").and_then(|v| v.as_f64()) {
+                ends.insert(r, e);
+            }
+        }
+    }
+    ends
+}
+
+#[allow(clippy::too_many_arguments)]
+fn reclaim_trailing_unconsumed_madd(
+    segments: &mut [Value],
+    linear: &[WordRef],
+    aligned_phonemes: &[Tok],
+    lp: &[f32],
+    vocab: usize,
+    blank_id: i32,
+    lookahead_frames: f64,
+) {
+    if linear.is_empty() || aligned_phonemes.is_empty() || lp.is_empty() || vocab == 0 {
+        return;
+    }
+    let num_frames = lp.len() / vocab;
+    let use_slice = blank_id == (vocab as i32) - 1;
+    let lookahead_s = lookahead_frames * FRAME_STEP;
+
+    let mut consumed_starts: HashSet<i64> = HashSet::new();
+    for &r in linear {
+        for p in phs(wget(segments, r)) {
+            if let Some(s) = p.get("start").and_then(|v| v.as_f64()) {
+                consumed_starts.insert((r3(s) * 1000.0).round() as i64);
+            }
+        }
+    }
+    let mut ap_by_start: HashMap<i64, &Tok> = HashMap::new();
+    for ap in aligned_phonemes {
+        let key = (r3(ap.start) * 1000.0).round() as i64;
+        ap_by_start.entry(key).or_insert(ap);
+    }
+
+    for i in 0..linear.len() {
+        let r = linear[i];
+        let nw_start = if i + 1 < linear.len() {
+            Some(fnum(wget(segments, linear[i + 1]), "start"))
+        } else {
+            None
+        };
+        let pw_end = fnum(wget(segments, r), "end");
+        let gap = nw_start.map(|s| s - pw_end).unwrap_or(999.0);
+        if gap < 0.250 {
+            continue;
+        }
+        let tail_madd: Option<char> = {
+            let pw = wget(segments, r);
+            let pphs = phs(pw);
+            let wref = sstr(pw, "ref");
+            if pphs.is_empty() || wref.is_empty() {
+                None
+            } else {
+                let lph = tph(&pphs[pphs.len() - 1]);
+                let mut found = None;
+                for m_tok in MADD_SUFFIX_TOKENS {
+                    let mc = m_tok.chars().next().unwrap();
+                    if wref.ends_with(m_tok) && !lph.starts_with(mc) {
+                        found = Some(mc);
+                        break;
+                    }
+                }
+                found
+            }
+        };
+        let tail_madd = match tail_madd {
+            Some(c) => c,
+            None => continue,
+        };
+        let pw_e = r3(pw_end);
+        let mut cand_ap: Option<&Tok> = None;
+        for dt_ms in [0i64, 5, -5, 10, -10, 15, -15] {
+            let key = (r3(pw_e + dt_ms as f64 / 1000.0) * 1000.0).round() as i64;
+            if let Some(&ap) = ap_by_start.get(&key) {
+                if ap.phoneme.starts_with(tail_madd) && !consumed_starts.contains(&key) {
+                    cand_ap = Some(ap);
+                    break;
+                }
+            }
+        }
+        let cand_ap = match cand_ap {
+            Some(a) => a,
+            None => continue,
+        };
+        let hi_cap = match nw_start {
+            Some(ns) => cand_ap.end.min(ns),
+            None => cand_ap.end,
+        };
+        let f0 = 0i64.max(ri((pw_e + lookahead_s) / FRAME_STEP) + 1) as usize;
+        let f1 = ((num_frames as i64 - 1).max(0)).min(ri((hi_cap + lookahead_s) / FRAME_STEP).max(0)) as usize;
+        let mut bound_t = r3(hi_cap);
+        if f0 <= f1 && f1 < num_frames {
+            for fi in f0..=f1 {
+                let row = &lp[fi * vocab..(fi + 1) * vocab];
+                let limit = if use_slice { blank_id as usize } else { vocab };
+                let mut top_nb = f32::NEG_INFINITY;
+                for c in 0..limit {
+                    if !use_slice && c as i32 == blank_id {
+                        continue;
+                    }
+                    if row[c] > top_nb {
+                        top_nb = row[c];
+                    }
+                }
+                if (top_nb as f64) >= -2.5 {
+                    bound_t = bound_t.min(r3(fi as f64 * FRAME_STEP - lookahead_s));
+                    break;
+                }
+            }
+        }
+        if bound_t > pw_e + 0.020 {
+            let mut ph_dict = tok_to_dict(cand_ap);
+            ph_dict["start"] = json!(pw_e);
+            ph_dict["end"] = json!(bound_t);
+            {
+                let pw = wget_mut(segments, r);
+                if let Some(arr) = pw.get_mut("phonemes").and_then(|v| v.as_array_mut()) {
+                    arr.push(ph_dict);
+                }
+                pw["end"] = json!(bound_t);
+            }
+            update_word_right_boundary(segments, r, bound_t);
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn recover_missing_leading_phonemes_from_logprobs(
+    segments: &mut [Value],
+    linear: &[WordRef],
+    lp: &[f32],
+    vocab: usize,
+    token2id: &HashMap<String, i32>,
+    blank_id: i32,
+    lookahead_frames: f64,
+) {
+    if linear.is_empty() || lp.is_empty() || vocab == 0 || token2id.is_empty() {
+        return;
+    }
+    let num_frames = lp.len() / vocab;
+    let use_slice = blank_id == (vocab as i32) - 1;
+    let lookahead_s = lookahead_frames * FRAME_STEP;
+
+    for i in 0..linear.len() {
+        let r = linear[i];
+        let (cand_id_to_tok, old_start) = {
+            let w = wget(segments, r);
+            let wphs = phs(w);
+            let wref = sstr(w, "ref");
+            let wtxt = sstr(w, "word");
+            if wphs.is_empty() || wref.is_empty() || wtxt.starts_with(HAMZAT_WASL) {
+                continue;
+            }
+            let ref_clean: Vec<char> = wref
+                .chars()
+                .filter(|c| !super::phonetics::ZERO_COST_MARKERS.contains(&(*c as i32)))
+                .collect();
+            if ref_clean.is_empty() {
+                continue;
+            }
+            let ph0 = tph(&wphs[0]);
+            let ph0_c = match ph0.chars().next() {
+                Some(c) => c,
+                None => continue,
+            };
+            if ph0_c == ref_clean[0] {
+                continue;
+            }
+            if ref_clean[0] == 'و' && ph0_c == 'ۥ' {
+                continue;
+            }
+            let slice_end = 3.min(ref_clean.len());
+            if slice_end <= 1 || !ref_clean[1..slice_end].contains(&ph0_c) {
+                continue;
+            }
+            let r0 = ref_clean[0].to_string();
+            let exp_tok = if ref_clean.len() >= 2 && AR_SHORT_VOWELS.contains(&ref_clean[1]) {
+                format!("{}{}", ref_clean[0], ref_clean[1])
+            } else {
+                r0.clone()
+            };
+            let mut m: HashMap<i32, String> = HashMap::new();
+            for tok in [exp_tok, r0] {
+                if let Some(&tid) = token2id.get(&tok) {
+                    if tid != blank_id {
+                        m.entry(tid).or_insert(tok);
+                    }
+                }
+            }
+            if m.is_empty() {
+                continue;
+            }
+            (m, fnum(w, "start"))
+        };
+
+        let prv_ref = if i > 0 { Some(linear[i - 1]) } else { None };
+        let (prv_pk, prv_start) = match prv_ref {
+            Some(pr) => {
+                let pw = wget(segments, pr);
+                let pk = match phs(pw).last() {
+                    Some(t) => tpeak(t, fnum(pw, "end")),
+                    None => fnum(pw, "end"),
+                };
+                (pk, Some(fnum(pw, "start")))
+            }
+            None => (old_start - 2.5, None),
+        };
+        let lo_t = 0.0f64.max((prv_pk + 0.08).max(old_start - 3.0));
+        let hi_t = old_start - 0.04;
+        if hi_t <= lo_t {
+            continue;
+        }
+        let f0 = 0i64.max(((lo_t + lookahead_s) / FRAME_STEP) as i64) as usize;
+        let f1 = num_frames.min(0i64.max(((hi_t + lookahead_s) / FRAME_STEP) as i64) as usize);
+        if f1 <= f0 {
+            continue;
+        }
+
+        let mut cluster: Vec<(usize, f64, String)> = Vec::new();
+        for fi in f0..f1 {
+            let row = &lp[fi * vocab..(fi + 1) * vocab];
+            let limit = if use_slice { blank_id as usize } else { vocab };
+            let mut bk = 0usize;
+            let mut blp = f64::NEG_INFINITY;
+            for c in 0..limit {
+                let v = if !use_slice && c as i32 == blank_id {
+                    -1e9f64
+                } else {
+                    row[c] as f64
+                };
+                if v > blp {
+                    blp = v;
+                    bk = c;
+                }
+            }
+            if let Some(bph) = cand_id_to_tok.get(&(bk as i32)) {
+                if blp >= -11.0 {
+                    if cluster.is_empty() || fi - cluster.last().unwrap().0 <= 2 {
+                        cluster.push((fi, blp, bph.clone()));
+                    } else {
+                        break;
+                    }
+                } else if !cluster.is_empty() && fi - cluster.last().unwrap().0 > 2 {
+                    break;
+                }
+            } else if !cluster.is_empty() && fi - cluster.last().unwrap().0 > 2 {
+                break;
+            }
+        }
+        if cluster.is_empty() {
+            continue;
+        }
+        let mut best_idx = 0usize;
+        for j in 1..cluster.len() {
+            if cluster[j].1 > cluster[best_idx].1 {
+                best_idx = j;
+            }
+        }
+        let (best_fi, best_lp, ref best_bph) = cluster[best_idx];
+        let new_t = r3(best_fi as f64 * FRAME_STEP - lookahead_s);
+        if new_t < 0.0 || new_t >= old_start {
+            continue;
+        }
+        if let Some(ps) = prv_start {
+            if new_t <= ps + 0.02 {
+                continue;
+            }
+        }
+
+        let new_tok = json!({
+            "phoneme": best_bph,
+            "start": new_t,
+            "end": r3(old_start),
+            "confidence": round_dec((-20.0f64).max(best_lp).exp(), 2),
+            "is_recovered": true,
+            "start_frame": ri(new_t / FRAME_STEP),
+            "end_frame": ri(old_start / FRAME_STEP),
+            "peak_frame": best_fi,
+            "peak_timestamp": new_t,
+        });
+        {
+            let w = wget_mut(segments, r);
+            if let Some(arr) = w.get_mut("phonemes").and_then(|v| v.as_array_mut()) {
+                arr.insert(0, new_tok);
+            }
+            w["start"] = json!(new_t);
+        }
+        match r.sub {
+            Some(s) => {
+                if r.w == 0 {
+                    segments[r.seg]["sub_segments"][s]["start_time"] = json!(new_t);
+                    if s == 0 {
+                        segments[r.seg]["start_time"] = json!(new_t);
+                    }
+                }
+            }
+            None => {
+                if r.w == 0 {
+                    segments[r.seg]["start_time"] = json!(new_t);
+                }
+            }
+        }
+        if let Some(pr) = prv_ref {
+            let (pw_s, pw_e) = {
+                let pw = wget(segments, pr);
+                (fnum(pw, "start"), fnum(pw, "end"))
+            };
+            if (pw_e - old_start).abs() <= 0.005 && new_t > pw_s {
+                {
+                    let pw = wget_mut(segments, pr);
+                    pw["end"] = json!(new_t);
+                    if let Some(arr) = pw.get_mut("phonemes").and_then(|v| v.as_array_mut()) {
+                        if let Some(last) = arr.last_mut() {
+                            last["end"] = json!(new_t);
+                            last["end_frame"] = json!(ri(new_t / FRAME_STEP));
+                        }
+                    }
+                }
+                update_word_right_boundary(segments, pr, new_t);
+            }
+        }
+    }
+}
+
+fn split_cross_word_tajweed_merges(
+    segments: &mut [Value],
+    linear: &[WordRef],
+    pre_refine_ends: &HashMap<WordRef, f64>,
+) {
+    for i in 1..linear.len() {
+        let prev = linear[i - 1];
+        let cur = linear[i];
+        if !is_sequential_word_pair(segments, prev, cur, false) {
+            continue;
+        }
+        let (pw_word, pw_end, cw_word, cw_start, c0_is_rec, c0_base, p_last_start, lph_str) = {
+            let pw = wget(segments, prev);
+            let cw = wget(segments, cur);
+            let pphs = phs(pw);
+            let cphs = phs(cw);
+            if pphs.is_empty() || cphs.is_empty() {
+                continue;
+            }
+            let c0 = &cphs[0];
+            let p_last = &pphs[pphs.len() - 1];
+            (
+                sstr(pw, "word").to_string(),
+                fnum(pw, "end"),
+                sstr(cw, "word").to_string(),
+                fnum(cw, "start"),
+                c0.get("is_recovered").and_then(|v| v.as_bool()).unwrap_or(false),
+                tph(c0).chars().next(),
+                tstart(p_last, 0.0),
+                tph(p_last).to_string(),
+            )
+        };
+        if (cw_start - pw_end).abs() > 0.005 || c0_is_rec {
+            continue;
+        }
+        let (_, lch, target_base) = match super::phonetics::detect_cross_word_sakin_merge(&pw_word, &cw_word) {
+            Some(m) => m,
+            None => continue,
+        };
+        let lph_base = match lph_str.chars().next() {
+            Some(c) => c,
+            None => continue,
+        };
+        let is_bare_coda = lph_str.chars().all(|c| c == lph_base);
+        if c0_base != Some(target_base) || (is_bare_coda && (lph_base == lch || lph_base == target_base)) {
+            continue;
+        }
+        let t_pre = match pre_refine_ends.get(&prev) {
+            Some(&t) => t,
+            None => continue,
+        };
+        let t_pre_r = r3(t_pre);
+        let pw_e_r = r3(pw_end);
+        let p_s_r = r3(p_last_start);
+        if !(p_last_start + 1e-4 < t_pre && t_pre < pw_end - 1e-4 && p_s_r < t_pre_r && t_pre_r < pw_e_r) {
+            continue;
+        }
+        let pw = wget_mut(segments, prev);
+        if let Some(arr) = pw.get_mut("phonemes").and_then(|v| v.as_array_mut()) {
+            if let Some(last) = arr.last_mut() {
+                last["end"] = json!(t_pre_r);
+                if let Some(pk) = last.get("peak_timestamp").and_then(|v| v.as_f64()) {
+                    if pk > t_pre {
+                        last["peak_timestamp"] = json!(t_pre_r);
+                    }
+                }
+            }
+            arr.push(json!({
+                "phoneme": target_base.to_string(),
+                "start": t_pre_r,
+                "end": pw_e_r,
+                "is_recovered": true,
+            }));
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn close_intra_word_gaps(
+    segments: &mut [Value],
+    linear: &[WordRef],
+    audio: &[f32],
+    lp: &[f32],
+    vocab: usize,
+    token2id: &HashMap<String, i32>,
+    blank_id: i32,
+    lookahead_frames: f64,
+) {
+    if linear.is_empty() {
+        return;
+    }
+    let rms10 = if !audio.is_empty() {
+        crate::aligner::ctc_aligner::frame_rms_db(audio, 0.010, 16000.0)
+    } else {
+        Vec::new()
+    };
+    let n10 = rms10.len();
+    let floor_db = if n10 > 0 {
+        let valid: Vec<f32> = rms10.iter().copied().filter(|&v| v > -70.0).collect();
+        if valid.len() > 50 {
+            pct(&valid, 5.0)
+        } else {
+            pct(&rms10, 5.0)
+        }
+    } else {
+        -55.0
+    };
+    let la_s = lookahead_frames * FRAME_STEP;
+    let has_lp = !lp.is_empty() && vocab > 0 && !token2id.is_empty();
+    let lp_frames = if vocab > 0 { lp.len() / vocab } else { 0 };
+
+    let pct_win = |t0: f64, t1: f64, q: f64, default: f64| -> f64 {
+        if n10 == 0 {
+            return default;
+        }
+        let a = 0i64.max((n10 as i64 - 1).min(ri(t0 / 0.010))) as usize;
+        let b = n10.min((a + 1).max(ri(t1 / 0.010).max(0) as usize));
+        if b > a { pct(&rms10[a..b], q) } else { default }
+    };
+    let min_win = |t0: f64, t1: f64, default: f64| -> f64 {
+        if n10 == 0 {
+            return default;
+        }
+        let a = 0i64.max((n10 as i64 - 1).min(ri(t0 / 0.010))) as usize;
+        let b = n10.min((a + 1).max(ri(t1 / 0.010).max(0) as usize));
+        if b > a { minv(&rms10[a..b]) as f64 } else { default }
+    };
+    let blank_split_before = |p0_tok: &str, s0: f64, e0: f64, min_tail_s: f64| -> Option<f64> {
+        if !has_lp || (e0 - s0) < 0.200 {
+            return None;
+        }
+        let id0 = *token2id.get(p0_tok)?;
+        let f0 = 1i64.max(ri((s0 + la_s) / FRAME_STEP) + 2) as usize;
+        let f1 = (lp_frames as i64 - 1).max(0).min(ri((e0 + la_s) / FRAME_STEP).max(0)) as usize;
+        if f1 < f0 || f1 >= lp_frames {
+            return None;
+        }
+        let mut sf = f1;
+        while sf > f0
+            && (lp[sf * vocab + blank_id as usize] as f64) >= -0.5
+            && (lp[sf * vocab + id0 as usize] as f64) < -6.0
+        {
+            sf -= 1;
+        }
+        if !(f0 <= sf && sf < f1) {
+            return None;
+        }
+        let cand = r3(sf as f64 * FRAME_STEP - la_s);
+        if s0 + 0.040 <= cand && cand <= e0 - min_tail_s {
+            Some(cand)
+        } else {
+            None
+        }
+    };
+
+    for idx in 0..linear.len() {
+        let r = linear[idx];
+        let nw_start = if idx + 1 < linear.len() {
+            Some(fnum(wget(segments, linear[idx + 1]), "start"))
+        } else {
+            None
+        };
+        let (pw_start, pw_end, nphs) = {
+            let pw = wget(segments, r);
+            (fnum(pw, "start"), fnum(pw, "end"), phs(pw).len())
+        };
+        if nphs < 2 {
+            continue;
+        }
+        let nw_gap = nw_start.map(|s| s - pw_end).unwrap_or(999.0);
+        let mut i = 0usize;
+        loop {
+            let cur_len = phs(wget(segments, r)).len();
+            if i + 1 >= cur_len {
+                break;
+            }
+            let (p0_tok, s0, e0, p1_tok, s1, e1) = {
+                let arr = phs(wget(segments, r));
+                (
+                    tph(&arr[i]).to_string(),
+                    tstart(&arr[i], pw_start),
+                    tend(&arr[i], pw_end),
+                    tph(&arr[i + 1]).to_string(),
+                    tstart(&arr[i + 1], pw_end),
+                    tend(&arr[i + 1], pw_end),
+                )
+            };
+            let gap_s = s1 - e0;
+            if gap_s <= 0.005 {
+                i += 1;
+                continue;
+            }
+            let p1_chars: Vec<char> = p1_tok.chars().collect();
+            let is_sustained_p1 = MADD_VOWEL_TOKENS.contains(&p1_tok.as_str())
+                || (p1_chars.len() >= 2 && p1_chars[0] == p1_chars[1]);
+            let tail_rem = cur_len - (i + 1);
+
+            if n10 > 0 && i >= 1 && (e0 - pw_start) >= 0.200 {
+                let left85 = pct_win(pw_start, e0, 85.0, -20.0);
+                let gap_min = min_win(e0, s1, -55.0);
+                let tail_hi = if nw_start.is_some() && nw_gap <= 0.020 && (pw_end - s1) >= 0.080 {
+                    pw_end - 0.040
+                } else {
+                    pw_end
+                };
+                let tail75 = pct_win(s1, (s1 + 0.015).max(tail_hi), 75.0, -55.0);
+                let is_quiet_tail = gap_s >= 0.120 && tail75 <= left85 - 7.5 && gap_min <= left85 - 11.0;
+                let is_madd_dip_tail = tail_rem == 1
+                    && MADD_VOWEL_TOKENS.contains(&p1_tok.as_str())
+                    && nw_gap >= 0.120
+                    && gap_s >= 0.035
+                    && tail75 <= left85 - 9.0
+                    && gap_min <= floor_db + 1.0;
+                let is_paused_end_tail = gap_s >= 0.120
+                    && gap_min <= floor_db + 1.0
+                    && ((tail_rem == 1 && nw_gap <= 0.020 && (e1 - s1) <= 0.160)
+                        || (gap_s >= 0.250 && i >= 2 && (e0 - pw_start) >= 0.400));
+                if is_quiet_tail || is_madd_dip_tail || is_paused_end_tail {
+                    let pre_end = r3(e0);
+                    let split_t = if is_sustained_p1 {
+                        blank_split_before(&p0_tok, s0, pre_end, 0.040)
+                    } else {
+                        None
+                    }
+                    .unwrap_or_else(|| r3((s0 + 0.030).max(pre_end - 0.080f64.min(0.4 * (e0 - s0)))));
+                    {
+                        let pw = wget_mut(segments, r);
+                        if let Some(arr) = pw.get_mut("phonemes").and_then(|v| v.as_array_mut()) {
+                            arr[i]["end"] = json!(split_t);
+                            if let Some(pk) = arr[i].get("peak_timestamp").and_then(|v| v.as_f64()) {
+                                if pk > split_t {
+                                    arr[i]["peak_timestamp"] = json!(split_t);
+                                }
+                            }
+                            let mut p1_val = arr[i + 1].clone();
+                            p1_val["start"] = json!(split_t);
+                            p1_val["end"] = json!(pre_end);
+                            arr.truncate(i + 1);
+                            arr.push(p1_val);
+                        }
+                        pw["end"] = json!(pre_end);
+                    }
+                    update_word_right_boundary(segments, r, pre_end);
+                    break;
+                }
+            }
+
+            let split_t = if is_sustained_p1 {
+                blank_split_before(&p0_tok, s0, r3(e0), 0.020)
+            } else {
+                None
+            };
+            let pw = wget_mut(segments, r);
+            if let Some(arr) = pw.get_mut("phonemes").and_then(|v| v.as_array_mut()) {
+                if let Some(st) = split_t {
+                    arr[i]["end"] = json!(st);
+                    if let Some(pk) = arr[i].get("peak_timestamp").and_then(|v| v.as_f64()) {
+                        if pk > st {
+                            arr[i]["peak_timestamp"] = json!(st);
+                        }
+                    }
+                    arr[i + 1]["start"] = json!(st);
+                } else {
+                    arr[i + 1]["start"] = json!(r3(e0));
+                }
+            }
+            i += 1;
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn finalize_segment_boundaries(
+    segments: &mut Vec<Value>,
+    aligned_phonemes: &[Tok],
+    audio: &[f32],
+    held_starts: &HeldMap,
+    held_ends: &HeldMap,
+    lp: &[f32],
+    vocab: usize,
+    token2id: &HashMap<String, i32>,
+    blank_id: i32,
+    lookahead_frames: f64,
+) {
+    let linear = collect_linear_words(segments);
+    let pre_refine_ends = snapshot_trailing_phoneme_ends(segments, &linear);
+    refine_wasl_geminate_boundaries(segments, audio, held_starts, held_ends);
+    let linear = collect_linear_words(segments);
+    reclaim_trailing_unconsumed_madd(segments, &linear, aligned_phonemes, lp, vocab, blank_id, lookahead_frames);
+    let linear = collect_linear_words(segments);
+    recover_missing_leading_phonemes_from_logprobs(segments, &linear, lp, vocab, token2id, blank_id, lookahead_frames);
+    let linear = collect_linear_words(segments);
+    split_cross_word_tajweed_merges(segments, &linear, &pre_refine_ends);
+    let linear = collect_linear_words(segments);
+    close_intra_word_gaps(segments, &linear, audio, lp, vocab, token2id, blank_id, lookahead_frames);
 }

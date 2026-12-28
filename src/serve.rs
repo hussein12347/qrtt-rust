@@ -656,6 +656,7 @@ fn handle(st: Arc<State>, mut req: Request) {
             blank_penalty,
             qiraat,
             progress: false,
+            enable_letters: true,
         };
         let out = match crate::pipeline::run_audio(&audio, &cfg) {
             Ok(arts) => {

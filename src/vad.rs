@@ -1,7 +1,10 @@
 //! Voice activity detection, ported from src/vad.py (Silero session + pause detection).
 
+#[cfg(feature = "native")]
 use ort::session::builder::GraphOptimizationLevel;
+#[cfg(feature = "native")]
 use ort::session::Session;
+#[cfg(feature = "native")]
 use ort::value::Tensor;
 use crate::np::{mean_bool, mean_f32, percentile_linear, round_dec};
 use rustfft::num_complex::Complex;
@@ -10,11 +13,13 @@ use rustfft::FftPlanner;
 pub const WINDOW: usize = 512;
 pub const CONTEXT: usize = 64;
 
+#[cfg(feature = "native")]
 pub struct Silero {
     session: Session,
     pub has_sr: bool,
 }
 
+#[cfg(feature = "native")]
 impl Silero {
     pub fn new(path: &str, intra_threads: usize, env: &ort::environment::Environment) -> Result<Self, String> {
         let session = Session::builder(env)
@@ -197,14 +202,15 @@ pub struct VadResult {
     pub debug: DebugArrays,
 }
 
-pub fn detect(audio: &[f32], p: &Params, silero: &mut Silero) -> Result<VadResult, String> {
+/// Precompute silence-valley split points matching `detect` (empty/single if `n_win <= 3000`).
+pub fn compute_energy_and_splits(audio: &[f32], p: &Params) -> (Vec<f32>, Vec<f32>, Vec<f32>, Vec<usize>, f64, f64) {
     let total = audio.len();
-    let dur = total as f64 / SR as f64;
     let n_win = (total + WINDOW - 1) / WINDOW;
     let mut windows = vec![0f32; n_win * WINDOW];
-    windows[..total].copy_from_slice(audio);
+    if total > 0 {
+        windows[..total].copy_from_slice(audio);
+    }
 
-    // ── 1. Energy + spectral envelopes ───────────────────────────────────
     let mut planner = FftPlanner::<f32>::new();
     let fft512 = planner.plan_fft_forward(WINDOW);
     let mut sq = vec![0f32; WINDOW];
@@ -244,21 +250,18 @@ pub fn detect(audio: &[f32], p: &Params, silero: &mut Silero) -> Result<VadResul
         flatness.push(geo / arith);
     }
 
-    // ── 2. Adaptive thresholds ───────────────────────────────────────────
-    let (_p05, p85, thr, noise_floor) = if p.adaptive {
+    let (thr, noise_floor) = if p.adaptive && !energy_db.is_empty() {
         let p05 = percentile_linear(&mut energy_db.clone(), 5.0) as f64;
         let p85 = percentile_linear(&mut energy_db.clone(), 85.0) as f64;
-        (p05, p85, (p05 + 4.0).min(p85 - 8.0), p05)
+        ((p05 + 4.0).min(p85 - 8.0), p05)
     } else {
-        (-42.0, -42.0, -42.0, -42.0)
+        (-42.0, -42.0)
     };
-    let _ = p85;
     let _ = p.madd_min_energy_db;
 
-    // ── 3. Silero forward pass (single or silence-valley batched) ────────
-    let probs = if n_win > 3000 {
+    let mut split_points = vec![0usize];
+    if n_win > 3000 {
         let target = 4000usize;
-        let mut split_points = vec![0usize];
         let mut cur = target;
         while cur < n_win.saturating_sub(500) {
             let w_start = cur.saturating_sub(400);
@@ -274,11 +277,79 @@ pub fn detect(audio: &[f32], p: &Params, silero: &mut Silero) -> Result<VadResul
             split_points.push(split);
             cur = split + target;
         }
-        split_points.push(n_win);
+    }
+    split_points.push(n_win);
+
+    (energy_db, lowband_db, flatness, split_points, thr, noise_floor)
+}
+
+#[cfg(feature = "native")]
+pub fn detect(audio: &[f32], p: &Params, silero: &mut Silero) -> Result<VadResult, String> {
+    let total = audio.len();
+    if total == 0 {
+        return detect_with_probs(audio, p, &[]);
+    }
+    let n_win = (total + WINDOW - 1) / WINDOW;
+    let mut windows = vec![0f32; n_win * WINDOW];
+    windows[..total].copy_from_slice(audio);
+    let (energy_db, lowband_db, flatness, split_points, thr, noise_floor) =
+        compute_energy_and_splits(audio, p);
+
+    let probs = if n_win > 3000 {
         silero.run_batched(&windows, &split_points)?
     } else {
         silero.run_single(&windows)?
     };
+    detect_from_features(audio, &windows, p, probs, energy_db, lowband_db, flatness, thr, noise_floor)
+}
+
+/// Runs the full VAD post-processing pipeline from externally computed Silero probs (WASM host).
+pub fn detect_with_probs(audio: &[f32], p: &Params, probs: &[f32]) -> Result<VadResult, String> {
+    let total = audio.len();
+    if total == 0 {
+        return Ok(VadResult {
+            segments: vec![],
+            pauses: vec![],
+            cut_points: vec![],
+            noise_floor: -42.0,
+            silence_threshold: -42.0,
+            debug: DebugArrays {
+                num_windows: 0,
+                energy_db: vec![],
+                lowband_db: vec![],
+                flatness: vec![],
+                pitch_ac: vec![],
+                probs: vec![],
+                speech_frame: vec![],
+                smoothed: vec![],
+                raw_intervals: vec![],
+            },
+        });
+    }
+    let n_win = (total + WINDOW - 1) / WINDOW;
+    let mut windows = vec![0f32; n_win * WINDOW];
+    windows[..total].copy_from_slice(audio);
+    let (energy_db, lowband_db, flatness, _split_points, thr, noise_floor) =
+        compute_energy_and_splits(audio, p);
+    detect_from_features(audio, &windows, p, probs.to_vec(), energy_db, lowband_db, flatness, thr, noise_floor)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn detect_from_features(
+    audio: &[f32],
+    windows: &[f32],
+    p: &Params,
+    probs: Vec<f32>,
+    energy_db: Vec<f32>,
+    lowband_db: Vec<f32>,
+    flatness: Vec<f32>,
+    thr: f64,
+    noise_floor: f64,
+) -> Result<VadResult, String> {
+    let total = audio.len();
+    let dur = total as f64 / SR as f64;
+    let n_win = (total + WINDOW - 1) / WINDOW;
+    let mut planner = FftPlanner::<f32>::new();
     if probs.len() != n_win {
         return Err(format!("prob count {} != windows {}", probs.len(), n_win));
     }

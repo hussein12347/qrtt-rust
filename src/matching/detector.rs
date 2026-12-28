@@ -72,10 +72,11 @@ pub fn find_near_matches(query: &str, text: &[i32], max_dist: i32) -> Vec<FuzzyM
     find_near_matches_codes(&q, text, max_dist)
 }
 
-/// Reads a C-order 2-D `<u2` .npy file (shape, rows, cols).
-pub fn read_npy_u16(path: &str) -> std::io::Result<(Vec<u16>, usize, usize)> {
-    let bytes = fs::read(path)?;
-    assert!(bytes.starts_with(b"\x93NUMPY"), "not a .npy file");
+/// Reads a C-order 2-D `<u2` .npy buffer (shape, rows, cols).
+pub fn read_npy_u16_bytes(bytes: &[u8]) -> Result<(Vec<u16>, usize, usize), String> {
+    if !bytes.starts_with(b"\x93NUMPY") {
+        return Err("not a .npy file".to_string());
+    }
     let major = bytes[6];
     let (header_len, header_start) = if major == 1 {
         let hl = u16::from_le_bytes([bytes[8], bytes[9]]) as usize;
@@ -85,10 +86,12 @@ pub fn read_npy_u16(path: &str) -> std::io::Result<(Vec<u16>, usize, usize)> {
         (hl, 12usize)
     };
     let header = String::from_utf8_lossy(&bytes[header_start..header_start + header_len]).to_string();
-    assert!(header.contains("<u2"), "unexpected dtype: {header}");
-    let shape_at = header.find("'shape': (").expect("shape");
+    if !header.contains("<u2") {
+        return Err(format!("unexpected dtype: {header}"));
+    }
+    let shape_at = header.find("'shape': (").ok_or_else(|| "missing shape in npy header".to_string())?;
     let rest = &header[shape_at + 10..];
-    let close = rest.find(')').unwrap();
+    let close = rest.find(')').ok_or_else(|| "malformed shape in npy header".to_string())?;
     let dims: Vec<usize> = rest[..close]
         .split(',')
         .map(|t| t.trim())
@@ -104,6 +107,12 @@ pub fn read_npy_u16(path: &str) -> std::io::Result<(Vec<u16>, usize, usize)> {
         out.push(u16::from_le_bytes([bytes[o], bytes[o + 1]]));
     }
     Ok((out, rows, cols))
+}
+
+/// Reads a C-order 2-D `<u2` .npy file (shape, rows, cols).
+pub fn read_npy_u16(path: &str) -> std::io::Result<(Vec<u16>, usize, usize)> {
+    let bytes = fs::read(path)?;
+    read_npy_u16_bytes(&bytes).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
 }
 
 pub struct PhoneticSearch {
@@ -139,14 +148,13 @@ impl PhoneticSearch {
         }
     }
 
-    pub fn load(&mut self, ref_path: &str, npy_path: &str) -> std::io::Result<()> {
+    pub fn load_from_bytes(&mut self, ref_txt: &str, npy_bytes: &[u8]) -> Result<(), String> {
         if self.is_loaded {
             return Ok(());
         }
-        let raw = fs::read_to_string(ref_path)?;
-        self.ref_ph_norm = raw.trim().to_string();
+        self.ref_ph_norm = ref_txt.trim().to_string();
         self.ref_codes = str_to_codes(&self.ref_ph_norm);
-        let (flat, rows, cols) = read_npy_u16(npy_path)?;
+        let (flat, rows, cols) = read_npy_u16_bytes(npy_bytes)?;
         self.index_array = (0..rows)
             .map(|r| (flat[r * cols], flat[r * cols + 1]))
             .collect();
@@ -158,6 +166,16 @@ impl PhoneticSearch {
         }
         self.is_loaded = true;
         Ok(())
+    }
+
+    pub fn load(&mut self, ref_path: &str, npy_path: &str) -> std::io::Result<()> {
+        if self.is_loaded {
+            return Ok(());
+        }
+        let raw = fs::read_to_string(ref_path)?;
+        let bytes = fs::read(npy_path)?;
+        self.load_from_bytes(&raw, &bytes)
+            .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
     }
 
     pub fn get_ayah_norm_prefix(&self, surah: i32, ayah: i32, max_chars: usize) -> String {
@@ -1113,7 +1131,7 @@ impl SurahDetector {
         off_last: i32,
         off_next: i32,
         gap_tok_start: usize,
-        gap_tok_end: usize,
+        _gap_tok_end: usize,
         sample_length: usize,
     ) -> i32 {
         let total_toks = aligned.len();

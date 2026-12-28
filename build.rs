@@ -28,6 +28,7 @@ fn main() {
     if let Ok(cc) = env::var("QRTT_CC") {
         ma.compiler(cc);
     }
+    let is_msvc = env::var("CARGO_CFG_TARGET_ENV").unwrap_or_default() == "msvc";
     ma.no_default_flags(true)
         .file("csrc/shim.c")
         .file("csrc/stb_vorbis_impl.c")
@@ -36,16 +37,20 @@ fn main() {
         .define("MA_NO_ENCODING", "1")
         .define("MA_NO_RESOURCE_MANAGER", "1")
         .define("MA_NO_NODE_GRAPH", "1")
-        .define("MA_NO_ENGINE", "1")
-        .flag("-g1")
-        .flag("-O3")
-        .flag("-ffast-math")
-        .flag("-fPIC")
-        .flag("-fwrapv");
-    // These two flags are part of the Linux GCC 14.2 match with the Python wheel.
-    // Other targets use their own defaults; clang and MSVC reject -mtune=generic.
-    if arch == "x86_64" && os == "linux" {
-        ma.flag("-march=x86-64").flag("-mtune=generic");
+        .define("MA_NO_ENGINE", "1");
+    if is_msvc {
+        ma.flag("/O2").flag("/fp:fast");
+    } else {
+        ma.flag("-g1")
+            .flag("-O3")
+            .flag("-ffast-math")
+            .flag("-fPIC")
+            .flag("-fwrapv");
+        // These two flags are part of the Linux GCC 14.2 match with the Python wheel.
+        // Other targets use their own defaults; clang and MSVC reject -mtune=generic.
+        if arch == "x86_64" && os == "linux" {
+            ma.flag("-march=x86-64").flag("-mtune=generic");
+        }
     }
     ma.compile("qrtt_miniaudio");
 
@@ -57,7 +62,9 @@ fn main() {
         .compile("qrtt_pocketfft");
 
     // miniaudio needs the platform audio/thread libraries.
-    println!("cargo:rustc-link-lib=m");
+    if os != "windows" {
+        println!("cargo:rustc-link-lib=m");
+    }
     match os.as_str() {
         "linux" | "freebsd" => {
             println!("cargo:rustc-link-lib=pthread");

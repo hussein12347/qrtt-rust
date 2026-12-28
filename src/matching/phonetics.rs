@@ -12,7 +12,7 @@ pub const BASMALAH_PH: &str = "بِسمِللَااهِررَحمَاانِرر�
 pub const TAKBEER_PH: &str = "ءَللَااهُءَكڇبَر";
 pub const TASMEE_PH: &str = "سَمِعَللَااهُلِمَںںںحَمِدَه";
 
-pub const PRAYER_EXCLUDED_VERSES: [(i32, i32); 24] = [
+pub const PRAYER_EXCLUDED_VERSES: [(i32, i32); 25] = [
     (2, 253),
     (3, 181),
     (4, 153),
@@ -37,6 +37,7 @@ pub const PRAYER_EXCLUDED_VERSES: [(i32, i32); 24] = [
     (40, 57),
     (43, 48),
     (58, 1),
+    (88, 24),
 ];
 
 /// Characters kept by `normalize_phoneme_query` (CORE_CHARS_SET in the Python source).
@@ -145,4 +146,96 @@ pub fn deletion_costs(r_codes: &[i32], standard_cost: f64, confusion_cost: f64) 
         }
     }
     costs
+}
+
+/// Cross-word Form A sakin-consonant Idgham merges: `(prev_last, next_first) -> surface_base`.
+/// Mirrors `TAJWEED_CROSS_WORD_MERGE_TARGETS` and `detect_cross_word_sakin_merge` in `matching/phonetics.py`.
+pub fn tajweed_cross_word_merge_target(lch: char, rch: char) -> Option<char> {
+    if lch == rch {
+        // "بتثجحخدذرزسشصضطظعغفقكلمنهوي" (all Arabic consonants excluding alef matres)
+        if matches!(
+            lch,
+            'ب' | 'ت' | 'ث' | 'ج' | 'ح' | 'خ' | 'د' | 'ذ' | 'ر' | 'ز' | 'س' | 'ش' | 'ص' | 'ض'
+                | 'ط' | 'ظ' | 'ع' | 'غ' | 'ف' | 'ق' | 'ك' | 'ل' | 'م' | 'ن' | 'ه' | 'و' | 'ي'
+        ) {
+            return Some(lch);
+        }
+    }
+    match (lch, rch) {
+        ('\u{0646}', '\u{0645}') => Some('\u{0645}'), // ن + م -> م
+        ('\u{0646}', '\u{0648}') => Some('\u{0648}'), // ن + و -> و
+        ('\u{0646}', '\u{064A}') => Some('\u{064A}'), // ن + ي -> ي
+        ('\u{0646}', '\u{0631}') => Some('\u{0631}'), // ن + ر -> ر
+        ('\u{0646}', '\u{0644}') => Some('\u{0644}'), // ن + ل -> ل
+        ('\u{062F}', '\u{062A}') => Some('\u{062A}'), // د + ت -> ت
+        ('\u{062A}', '\u{062F}') => Some('\u{062F}'), // ت + د -> د
+        ('\u{062A}', '\u{0637}') => Some('\u{0637}'), // ت + ط -> ط
+        ('\u{0637}', '\u{062A}') => Some('\u{062A}'), // ط + ت -> ت
+        ('\u{0628}', '\u{0645}') => Some('\u{0645}'), // ب + م -> م
+        ('\u{0644}', '\u{0631}') => Some('\u{0631}'), // ل + ر -> ر
+        ('\u{0630}', '\u{0638}') => Some('\u{0638}'), // ذ + ظ -> ظ
+        ('\u{0630}', '\u{062A}') => Some('\u{062A}'), // ذ + ت -> ت
+        ('\u{062B}', '\u{0630}') => Some('\u{0630}'), // ث + ذ -> ذ
+        ('\u{0642}', '\u{0643}') => Some('\u{0643}'), // ق + ك -> ك
+        _ => None,
+    }
+}
+
+fn is_disallowed_sakin_tail_mark(c: char) -> bool {
+    matches!(
+        c,
+        '\u{064E}' | '\u{064F}' | '\u{0650}' | '\u{064B}' | '\u{064C}' | '\u{064D}' | '\u{0670}' | '\u{06E5}' | '\u{06E6}'
+    )
+}
+
+fn is_explicit_sukun_mark(c: char) -> bool {
+    matches!(c, '\u{0652}' | '\u{06E1}')
+}
+
+/// Returns `Some((prev_last_letter_char_idx, prev_last_base, target_surface_base))`.
+pub fn detect_cross_word_sakin_merge(
+    prev_word_uthmani: &str,
+    next_word_uthmani: &str,
+) -> Option<(usize, char, char)> {
+    if prev_word_uthmani.is_empty() || next_word_uthmani.is_empty() {
+        return None;
+    }
+    let prev_chars: Vec<char> = prev_word_uthmani.chars().collect();
+    let mut last_idx: Option<usize> = None;
+    let mut prev_base_idx: Option<usize> = None;
+    for (idx, &ch) in prev_chars.iter().enumerate() {
+        let cp = ch as u32;
+        if (0x0621..=0x064A).contains(&cp) {
+            prev_base_idx = last_idx;
+            last_idx = Some(idx);
+        }
+    }
+    let last_idx = last_idx?;
+    let lch = prev_chars[last_idx];
+    let tail_marks = &prev_chars[last_idx + 1..];
+    if tail_marks.iter().any(|&m| is_disallowed_sakin_tail_mark(m)) {
+        return None;
+    }
+    if (lch == '\u{0648}' || lch == '\u{064A}') && !tail_marks.iter().any(|&m| is_explicit_sukun_mark(m)) {
+        let prev_marks: &[char] = match prev_base_idx {
+            Some(pb) => &prev_chars[pb + 1..last_idx],
+            None => &[],
+        };
+        if (lch == '\u{0648}' && prev_marks.contains(&'\u{064F}'))
+            || (lch == '\u{064A}' && prev_marks.contains(&'\u{0650}'))
+        {
+            return None;
+        }
+    }
+    let mut rch: Option<char> = None;
+    for ch in next_word_uthmani.chars() {
+        let cp = ch as u32;
+        if (0x0621..=0x064A).contains(&cp) || ch == '\u{0671}' {
+            rch = Some(ch);
+            break;
+        }
+    }
+    let rch = rch?;
+    let target_base = tajweed_cross_word_merge_target(lch, rch)?;
+    Some((last_idx, lch, target_base))
 }

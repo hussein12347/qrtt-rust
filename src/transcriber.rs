@@ -3,19 +3,27 @@
 
 use crate::np::mean_f32;
 use crate::tables::{MEL_BANKS_T, POVEY_WINDOW};
+#[cfg(feature = "native")]
 use std::sync::OnceLock;
+#[cfg(feature = "native")]
 use crate::state_specs::STATE_SPECS;
+#[cfg(feature = "native")]
 use ort::session::builder::GraphOptimizationLevel;
+#[cfg(feature = "native")]
 use ort::session::{Session, SessionInputValue};
+#[cfg(feature = "native")]
 use ort::value::Tensor;
 use crate::config::{GlobalPhoneme, FRAME_STEP};
 use crate::np;
 
 // ---------------------------------------------------------------- _numpy_kaldi_fbank
+#[cfg(feature = "native")]
 static BLAS: OnceLock<Option<libloading::Library>> = OnceLock::new();
 
 /// Mel projection through the *same* OpenBLAS build numpy uses (scipy-openblas64, USE64BITINT).
 /// Falls back to a sequential f32 dot when the library or symbol is unavailable.
+#[cfg(feature = "native")]
+#[allow(dead_code)]
 fn sgemm_rowmajor(m: usize, n: usize, k: usize, a: &[f32], b: &[f32], c: &mut [f32]) -> bool {
     let lib = BLAS.get_or_init(|| {
         let p = std::env::var("QC_OPENBLAS_SO").ok()?;
@@ -40,9 +48,35 @@ fn sgemm_rowmajor(m: usize, n: usize, k: usize, a: &[f32], b: &[f32], c: &mut [f
     }
     true
 }
+
+#[cfg(not(target_arch = "wasm32"))]
 extern "C" {
+    #[allow(dead_code)]
     fn qrtt_rfft_f32(inp: *const f32, n: u64, out_re: *mut f32, out_im: *mut f32) -> i32;
     fn qrtt_rfft_f64(inp: *const f64, n: u64, out_re: *mut f64, out_im: *mut f64) -> i32;
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn rfft_f64(inp: &[f64], re: &mut [f64], im: &mut [f64]) {
+    unsafe {
+        qrtt_rfft_f64(inp.as_ptr(), inp.len() as u64, re.as_mut_ptr(), im.as_mut_ptr());
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn rfft_f64(inp: &[f64], re: &mut [f64], im: &mut [f64]) {
+    use rustfft::num_complex::Complex;
+    use rustfft::FftPlanner;
+    let n = inp.len();
+    let mut planner = FftPlanner::<f64>::new();
+    let fft = planner.plan_fft_forward(n);
+    let mut buf: Vec<Complex<f64>> = inp.iter().map(|&v| Complex::new(v, 0.0)).collect();
+    fft.process(&mut buf);
+    let bins = n / 2 + 1;
+    for i in 0..bins {
+        re[i] = buf[i].re;
+        im[i] = buf[i].im;
+    }
 }
 
 pub const SR: usize = 16000;
@@ -242,9 +276,7 @@ pub fn compute(wave: &[f32]) -> Vec<f32> {
         for k in FRAME_LEN..N_FFT {
             fft_in[k] = 0.0;
         }
-        unsafe {
-            qrtt_rfft_f64(fft_in.as_ptr(), N_FFT as u64, re.as_mut_ptr(), im.as_mut_ptr());
-        }
+        rfft_f64(&fft_in, &mut re, &mut im);
         for i in 0..N_FFT / 2 {
             let rf = re[i] as f32;
             let imf = im[i] as f32;
@@ -292,6 +324,96 @@ pub struct SegResult {
     pub vocab: usize,
 }
 
+pub fn parse_tokens_str(txt: &str) -> Vec<String> {
+    let mut id2token: Vec<String> = Vec::new();
+    for line in txt.lines() {
+        if line.trim().is_empty() {
+            continue;
+        }
+        if let Some((tok, idx)) = line.rsplit_once(' ') {
+            if let Ok(i) = idx.trim().parse::<usize>() {
+                if i >= id2token.len() {
+                    id2token.resize(i + 1, "<blank>".to_string());
+                }
+                id2token[i] = tok.to_string();
+            }
+        }
+    }
+    id2token
+}
+
+pub fn decode_greedy_logprobs(logprobs: Vec<f32>, vocab: usize, id2token: &[String]) -> SegResult {
+    if vocab == 0 || logprobs.is_empty() {
+        return SegResult { tokens: vec![], phonemes: vec![], logprobs: vec![], vocab: 0 };
+    }
+    let frames = logprobs.len() / vocab;
+    let mut tokens = Vec::with_capacity(frames);
+    for f in 0..frames {
+        let row = &logprobs[f * vocab..(f + 1) * vocab];
+        let mut best = 0usize;
+        for (i, v) in row.iter().enumerate() {
+            if *v > row[best] {
+                best = i;
+            }
+        }
+        tokens.push(best);
+    }
+    let mut phonemes: Vec<Phoneme> = Vec::new();
+    let mut prev: i64 = -1;
+    let mut run: Vec<usize> = Vec::new();
+    let mut cur_tok: i64 = -1;
+    let flush = |run: &mut Vec<usize>, cur_tok: i64, phonemes: &mut Vec<Phoneme>, logprobs: &[f32], vocab: usize, id2token: &[String]| {
+        if run.is_empty() || cur_tok == BLANK_ID as i64 || cur_tok == -1 {
+            return;
+        }
+        let start_f = run[0];
+        let end_f = run[run.len() - 1] + 1;
+        let tok_str = id2token.get(cur_tok as usize).cloned().unwrap_or_default();
+        if !tok_str.is_empty() && tok_str != "<blank>" {
+            let mut pk_rel = 0usize;
+            for (i, &fr) in run.iter().enumerate() {
+                if logprobs[fr * vocab + cur_tok as usize] > logprobs[run[pk_rel] * vocab + cur_tok as usize] {
+                    pk_rel = i;
+                }
+            }
+            let pk_frame = run[pk_rel];
+            let row = &logprobs[pk_frame * vocab..(pk_frame + 1) * vocab];
+            let maxl = row.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
+            let exps: Vec<f32> = row.iter().map(|v| (v - maxl).exp()).collect();
+            let sum: f32 = crate::np::pairwise_sum(&exps);
+            let probs: Vec<f32> = exps.iter().map(|v| v / sum).collect();
+            let mut sorted = probs.clone();
+            sorted.sort_by(|a, b| b.partial_cmp(a).unwrap());
+            let margin = if sorted.len() > 1 { (sorted[0] - sorted[1]) as f64 } else { 1.0 };
+            phonemes.push(Phoneme {
+                phoneme: tok_str,
+                start: round4(start_f as f64 * 0.040),
+                end: round4(end_f as f64 * 0.040),
+                confidence: round4(margin),
+                start_frame: start_f,
+                end_frame: end_f,
+                peak_frame: pk_frame,
+            });
+        }
+    };
+    for (f_idx, &idx) in tokens.iter().enumerate() {
+        let idx_i = idx as i64;
+        if idx_i == prev {
+            if idx_i != BLANK_ID as i64 {
+                run.push(f_idx);
+            }
+            continue;
+        }
+        flush(&mut run, cur_tok, &mut phonemes, &logprobs, vocab, id2token);
+        run = if idx_i == BLANK_ID as i64 { vec![] } else { vec![f_idx] };
+        cur_tok = idx_i;
+        prev = idx_i;
+    }
+    flush(&mut run, cur_tok, &mut phonemes, &logprobs, vocab, id2token);
+    SegResult { tokens, phonemes, logprobs, vocab }
+}
+
+#[cfg(feature = "native")]
 pub struct Ctc {
     session: Session,
     states: Vec<Vec<f32>>,
@@ -303,6 +425,7 @@ fn round4(x: f64) -> f64 {
     crate::np::round_dec(x, 4)
 }
 
+#[cfg(feature = "native")]
 impl Ctc {
     pub fn new(model: &str, tokens: &str, threads: usize, env: &ort::environment::Environment) -> Result<Self, String> {
         let session = Session::builder(env)
@@ -440,7 +563,7 @@ impl Ctc {
         let mut prev: i64 = -1;
         let mut run: Vec<usize> = Vec::new();
         let mut cur_tok: i64 = -1;
-        let mut flush = |run: &mut Vec<usize>, cur_tok: i64, phonemes: &mut Vec<Phoneme>, logprobs: &[f32], vocab: usize, id2token: &[String]| {
+        let flush = |run: &mut Vec<usize>, cur_tok: i64, phonemes: &mut Vec<Phoneme>, logprobs: &[f32], vocab: usize, id2token: &[String]| {
             if run.is_empty() || cur_tok == BLANK_ID as i64 || cur_tok == -1 {
                 return;
             }
@@ -525,7 +648,7 @@ pub struct RecoveryOut {
 }
 
 /// Python's `int(round(x))` for a non-negative time in seconds.
-fn idx(x: f64) -> usize {
+pub(crate) fn idx(x: f64) -> usize {
     let r = np::round_dec(x, 0);
     if r <= 0.0 {
         0
@@ -536,7 +659,7 @@ fn idx(x: f64) -> usize {
 
 /// Energy of a PCM slice in dBFS, matching the NumPy expression
 /// `20 * log10(max(sqrt(mean(x**2) + 1e-12), 1e-5))`.
-fn slice_energy_db(x: &[f32]) -> f64 {
+pub(crate) fn slice_energy_db(x: &[f32]) -> f64 {
     let mut sq: Vec<f32> = Vec::with_capacity(x.len());
     for &v in x {
         sq.push(v * v);
@@ -547,6 +670,7 @@ fn slice_energy_db(x: &[f32]) -> f64 {
     20.0 * clamped.log10()
 }
 
+#[cfg(feature = "native")]
 pub fn recover(
     audio: &[f32],
     audio_duration: f64,

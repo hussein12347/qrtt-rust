@@ -19,6 +19,8 @@ fn usage() -> ! {
            --tokens <file>         ctc tokens table\n\
            --decoder <name>        miniaudio (default) or ffmpeg\n\
            --qiraat <name>         hafs (default) or a supported variant\n\
+           --letters               include per-letter Uthmani timings (default)\n\
+           --no-letters            omit per-letter Uthmani timings\n\
            --blank-penalty <f32>   ctc blank penalty (default 4.0)\n\
            --pcm-in <file>         raw little-endian f32 mono 16 kHz samples instead of --audio\n\
            --progress              emit JSON progress lines on stdout\n\
@@ -46,6 +48,7 @@ fn main() {
         blank_penalty: 4.0,
         qiraat: String::from("hafs"),
         progress: false,
+        enable_letters: true,
     };
     let mut worker_mode = false;
     let mut serve_mode = false;
@@ -96,6 +99,14 @@ fn main() {
             "--qiraat" => {
                 cfg.qiraat = args[i + 1].clone();
                 i += 2;
+            }
+            "--letters" => {
+                cfg.enable_letters = true;
+                i += 1;
+            }
+            "--no-letters" => {
+                cfg.enable_letters = false;
+                i += 1;
             }
             "--progress" => {
                 cfg.progress = true;

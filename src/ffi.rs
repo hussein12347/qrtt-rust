@@ -66,6 +66,7 @@ fn base_config(data_dir: &str, qiraat: &str, blank_penalty: f32) -> Config {
         blank_penalty: if blank_penalty > 0.0 { blank_penalty } else { 4.0 },
         qiraat: qiraat.to_string(),
         progress: false,
+        enable_letters: true,
     }
 }
 
@@ -115,6 +116,7 @@ pub extern "C" fn qrtt_engine_set(e: *mut QrttEngine, key: *const c_char, value:
         "decoder" => cfg.decoder = v,
         "qiraat" => cfg.qiraat = v,
         "progress" => cfg.progress = v == "1" || v.eq_ignore_ascii_case("true"),
+        "letters" => cfg.enable_letters = v == "1" || v.eq_ignore_ascii_case("true"),
         "blank_penalty" => match v.parse::<f32>() {
             Ok(x) => cfg.blank_penalty = x,
             Err(_) => return -1,
@@ -179,6 +181,7 @@ fn clone_cfg(c: &Config) -> Config {
         blank_penalty: c.blank_penalty,
         qiraat: c.qiraat.clone(),
         progress: c.progress,
+        enable_letters: c.enable_letters,
     }
 }
 

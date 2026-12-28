@@ -46,16 +46,24 @@ fn miniaudio_decode_bytes(data: &[u8]) -> Result<Vec<f32>, String> {
     Ok(out)
 }
 
-fn ffmpeg_pipe(path: &str) -> Result<Vec<f32>, String> {
-    let mut child = Command::new("ffmpeg")
-        .args([
-            "-v", "quiet", "-nostdin", "-threads", "2", "-y", "-i", path, "-vn", "-sn", "-dn", "-f",
-            "f32le", "-ac", "1", "-ar", "16000", "-",
-        ])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|e| format!("ffmpeg spawn failed: {e}"))?;
+fn ffmpeg_pipe_inner(input: &str, stdin_data: Option<&[u8]>) -> Result<Vec<f32>, String> {
+    use std::io::Write;
+    let mut cmd = Command::new("ffmpeg");
+    cmd.args([
+        "-v", "quiet", "-nostdin", "-threads", "2", "-y", "-i", input, "-vn", "-sn", "-dn", "-f",
+        "f32le", "-ac", "1", "-ar", "16000", "-",
+    ])
+    .stdout(Stdio::piped())
+    .stderr(Stdio::null());
+    if stdin_data.is_some() {
+        cmd.stdin(Stdio::piped());
+    }
+    let mut child = cmd.spawn().map_err(|e| format!("ffmpeg spawn failed: {e}"))?;
+    if let Some(data) = stdin_data {
+        if let Some(mut stdin) = child.stdin.take() {
+            let _ = stdin.write_all(data);
+        }
+    }
     let mut raw = Vec::new();
     child
         .stdout
@@ -71,6 +79,10 @@ fn ffmpeg_pipe(path: &str) -> Result<Vec<f32>, String> {
         .chunks_exact(4)
         .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
         .collect())
+}
+
+fn ffmpeg_pipe(path: &str) -> Result<Vec<f32>, String> {
+    ffmpeg_pipe_inner(path, None)
 }
 
 pub fn normalize_peaks(mut audio: Vec<f32>, clip_peaks: bool) -> Vec<f32> {
@@ -189,10 +201,12 @@ fn wheel_so_path() -> Option<String> {
 /// Decodes audio held in memory (the HTTP server path). Same decoder and peak
 /// normalisation as a file on disk, so the result matches `load_audio_file`.
 pub fn decode_bytes(data: &[u8]) -> Result<Vec<f32>, String> {
-    match miniaudio_decode_bytes(data) {
-        Ok(v) if !v.is_empty() => Ok(normalize_peaks(v, true)),
-        _ => Err("could not decode the audio body".to_string()),
-    }
+    let audio = match miniaudio_decode_bytes(data) {
+        Ok(v) if !v.is_empty() => v,
+        _ => ffmpeg_pipe_inner("pipe:0", Some(data))
+            .map_err(|_| "could not decode the audio body".to_string())?,
+    };
+    Ok(normalize_peaks(audio, true))
 }
 
 pub fn load_audio_file(path: &str, clip_peaks: bool) -> Result<Vec<f32>, String> {

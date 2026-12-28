@@ -199,7 +199,7 @@ impl Engine {
         let ref1 = matching::reference::SurahReferenceData::new(1, &self.verses);
         let cfg = matching::matcher::MatchConfig::default();
         status(err, "matching", "matching", "Matching verses", Some(89));
-        let (segs, _sections) = matching::pipeline::match_segments(
+        let (segs, _sections) = matching::pipeline::match_segments_full(
             &mtoks,
             &audio,
             &held_starts,
@@ -210,12 +210,18 @@ impl Engine {
             &cfg,
             None,
             None,
+            &asm.logprobs,
+            asm.vocab,
+            &map,
+            b_id,
+            6.375,
         );
-        let segs = if qiraat.trim().to_lowercase() != "hafs" {
+        let mut segs = if qiraat.trim().to_lowercase() != "hafs" {
             matching::qiraat::apply(&segs, qiraat, &self.data_dir)?
         } else {
             segs
         };
+        crate::dephonemizer::populate_letter_timings(&mut segs, &self.verses);
         status(err, "building", "matching", "Formatting word timestamps...", Some(96));
 
         status(err, "building", "exporting", "Building subtitle timeline...", Some(92));

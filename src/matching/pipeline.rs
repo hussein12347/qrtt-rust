@@ -1,14 +1,15 @@
 //! `QuranMatcher.match_segments` (mirrors matching/matcher.py).
 
+use std::collections::HashMap;
 use serde_json::{json, Value};
 
 use super::detector::{DetTok, SurahDetectionResult, SurahDetector};
 use super::matcher::{
-    align_and_package_ayahs, extract_opening_preamble, MatchConfig, Tok,
+    align_and_package_ayahs, extract_opening_preamble, finalize_segment_boundaries, HeldMap,
+    MatchConfig, Tok,
 };
 use super::phonetics::normalize_phoneme_query;
 use super::reference::SurahReferenceData;
-use super::matcher::{refine_wasl_geminate_boundaries, HeldMap};
 
 fn has_basmalah(intro: Option<&Value>) -> bool {
     let intro = match intro { Some(v) => v, None => return false };
@@ -82,6 +83,44 @@ pub fn match_segments(
     target_surah: Option<i32>,
     start_ayah: Option<i32>,
 ) -> (Vec<Value>, Vec<Value>) {
+    let empty_tok2id: HashMap<String, i32> = HashMap::new();
+    match_segments_full(
+        aligned,
+        audio,
+        held_starts,
+        held_ends,
+        verses,
+        det,
+        ref1,
+        cfg,
+        target_surah,
+        start_ayah,
+        &[],
+        0,
+        &empty_tok2id,
+        crate::config::BLANK_ID as i32,
+        6.375,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn match_segments_full(
+    aligned: &[Tok],
+    audio: &[f32],
+    held_starts: &HeldMap,
+    held_ends: &HeldMap,
+    verses: &serde_json::Map<String, Value>,
+    det: &SurahDetector,
+    ref1: &SurahReferenceData,
+    cfg: &MatchConfig,
+    target_surah: Option<i32>,
+    start_ayah: Option<i32>,
+    logprobs: &[f32],
+    vocab: usize,
+    token2id: &HashMap<String, i32>,
+    blank_id: i32,
+    lookahead_frames: f64,
+) -> (Vec<Value>, Vec<Value>) {
     if aligned.is_empty() || verses.is_empty() {
         return (Vec::new(), Vec::new());
     }
@@ -150,7 +189,18 @@ pub fn match_segments(
             ref1,
             cfg,
         );
-        refine_wasl_geminate_boundaries(&mut segs, audio, held_starts, held_ends);
+        finalize_segment_boundaries(
+            &mut segs,
+            aligned,
+            audio,
+            held_starts,
+            held_ends,
+            logprobs,
+            vocab,
+            token2id,
+            blank_id,
+            lookahead_frames,
+        );
         return (segs, sections_doc);
     }
 
@@ -185,6 +235,17 @@ pub fn match_segments(
             all.push(s);
         }
     }
-    refine_wasl_geminate_boundaries(&mut all, audio, held_starts, held_ends);
+    finalize_segment_boundaries(
+        &mut all,
+        aligned,
+        audio,
+        held_starts,
+        held_ends,
+        logprobs,
+        vocab,
+        token2id,
+        blank_id,
+        lookahead_frames,
+    );
     (all, sections_doc)
 }
