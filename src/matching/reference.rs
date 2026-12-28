@@ -1,130 +1,125 @@
-//! Indexed Quran reference data (mirrors matching/reference.py).
+//! The text the recitation is matched with (src/matching/reference.py).
 
-use std::collections::HashMap;
+use super::search::{self, Match};
+use serde::Deserialize;
+use std::collections::BTreeMap;
+use std::ops::Range;
 
-#[derive(Clone, Debug)]
+#[derive(Default, Deserialize)]
+pub struct Verse {
+    #[serde(rename = "aya_text")]
+    pub text: String,
+    #[serde(rename = "aya_phonemes_list")]
+    pub phonemes: Vec<String>,
+}
+
+/// Every ayah by surah and number.
+pub type Verses = BTreeMap<(i64, i64), Verse>;
+
+/// Reads `ordered_quran_phonemes.json`.
+pub fn parse_verses(json: &str) -> Result<Verses, String> {
+    let verses: BTreeMap<String, Verse> = serde_json::from_str(json).map_err(|e| format!("verses json: {e}"))?;
+    let key = |k: &str| k.split_once(':').and_then(|(s, a)| Some((s.parse().ok()?, a.parse().ok()?)));
+    Ok(verses.into_iter().filter_map(|(k, v)| Some((key(&k)?, v))).collect())
+}
+
 pub struct RefWord {
-    pub surah: i32,
-    pub ayah: i32,
-    pub uthmani: String,
-    pub phoneme: String,
+    pub text: String,
+    pub phonemes: String,
     pub location: String,
 }
 
-pub struct SurahReferenceData {
-    pub surah: i32,
+/// The words of a surah, or of a formula recited outside the mushaf (surah 0).
+#[derive(Default)]
+pub struct Surah {
+    pub number: i64,
     pub words: Vec<RefWord>,
-    pub ayah_to_words: HashMap<i32, Vec<usize>>,
-    pub ayah_start_word_index: HashMap<i32, usize>,
-    pub num_words: usize,
-    pub word_boundaries: Vec<usize>,
-    pub full_phonemes: String,
-    pub flat_phone_to_word: Vec<i32>,
+    /// The words of each ayah.
+    pub ayahs: BTreeMap<i64, Range<usize>>,
+    pub letters: Vec<char>,
+    /// The word of each letter.
+    pub word_of: Vec<usize>,
+    /// The first letter of each word, then the end.
+    pub starts: Vec<usize>,
 }
 
-fn is_digits(s: &str) -> bool {
-    !s.is_empty() && s.chars().all(|c| c.is_ascii_digit())
-}
-
-impl SurahReferenceData {
-    pub fn new(surah: i32, verses: &serde_json::Map<String, serde_json::Value>) -> Self {
-        let prefix = format!("{surah}:");
-        let mut ayah_numbers: Vec<i32> = Vec::new();
-        for k in verses.keys() {
-            if let Some(suffix) = k.strip_prefix(&prefix) {
-                if is_digits(suffix) {
-                    ayah_numbers.push(suffix.parse::<i32>().unwrap());
-                }
+impl Surah {
+    fn new<'a>(number: i64, verses: impl Iterator<Item = (i64, &'a Verse)>) -> Self {
+        let mut surah = Surah { number, starts: vec![0], ..Default::default() };
+        for (ayah, verse) in verses {
+            let (first, mut texts) = (surah.words.len(), verse.text.split_whitespace());
+            for (i, phonemes) in verse.phonemes.iter().enumerate() {
+                let (text, location) = (texts.next().unwrap_or(phonemes).into(), format!("{number}:{ayah}:{}", i + 1));
+                surah.letters.extend(phonemes.chars());
+                surah.word_of.resize(surah.letters.len(), surah.words.len());
+                surah.starts.push(surah.letters.len());
+                surah.words.push(RefWord { text, phonemes: phonemes.clone(), location });
             }
+            surah.ayahs.insert(ayah, first..surah.words.len());
         }
-        ayah_numbers.sort();
+        surah
+    }
 
-        let mut words: Vec<RefWord> = Vec::new();
-        let mut ayah_to_words: HashMap<i32, Vec<usize>> = HashMap::new();
-        let mut ayah_start_word_index: HashMap<i32, usize> = HashMap::new();
-
-        for a in ayah_numbers {
-            let key = format!("{surah}:{a}");
-            let v_data = match verses.get(&key) {
-                Some(v) => v,
-                None => continue,
-            };
-            let ayah_text = v_data
-                .get("aya_text")
-                .and_then(|v| v.as_str())
-                .unwrap_or("")
-                .trim()
-                .to_string();
-            let ph_words: Vec<String> = v_data
-                .get("aya_phonemes_list")
-                .and_then(|v| v.as_array())
-                .map(|arr| {
-                    arr.iter()
-                        .map(|x| match x.as_str() {
-                            Some(s) => s.to_string(),
-                            None => x.to_string().trim_matches('"').to_string(),
-                        })
-                        .collect()
-                })
-                .unwrap_or_default();
-            let text_words: Vec<&str> = ayah_text.split_whitespace().collect();
-
-            if !ph_words.is_empty() {
-                ayah_start_word_index.insert(a, words.len());
-                for (i, ph_w) in ph_words.iter().enumerate() {
-                    let txt = if i < text_words.len() {
-                        text_words[i].to_string()
-                    } else {
-                        ph_w.clone()
-                    };
-                    let w = RefWord {
-                        surah,
-                        ayah: a,
-                        uthmani: txt,
-                        phoneme: ph_w.clone(),
-                        location: format!("{surah}:{a}:{}", i + 1),
-                    };
-                    ayah_to_words.entry(a).or_default().push(words.len());
-                    words.push(w);
-                }
-            }
-        }
-
-        let num_words = words.len();
-        let mut word_boundaries = Vec::with_capacity(num_words + 1);
-        word_boundaries.push(0usize);
-        for w in &words {
-            let prev = *word_boundaries.last().unwrap();
-            word_boundaries.push(prev + w.phoneme.chars().count());
-        }
-        let full_phonemes: String = words.iter().map(|w| w.phoneme.as_str()).collect();
-        let total = full_phonemes.chars().count();
-        let mut flat_phone_to_word = vec![0i32; total];
-        for (w_idx, _w) in words.iter().enumerate() {
-            let s = word_boundaries[w_idx];
-            let e = word_boundaries[w_idx + 1];
-            for slot in flat_phone_to_word.iter_mut().take(e).skip(s) {
-                *slot = w_idx as i32;
-            }
-        }
-
-        SurahReferenceData {
-            surah,
-            words,
-            ayah_to_words,
-            ayah_start_word_index,
-            num_words,
-            word_boundaries,
-            full_phonemes,
-            flat_phone_to_word,
-        }
+    pub fn from_mushaf(number: i64, verses: &Verses) -> Self {
+        Self::new(number, verses.range((number, 0)..(number + 1, 0)).map(|(place, verse)| (place.1, verse)))
     }
 }
 
-pub fn load_verses_from_str(txt: &str) -> Result<serde_json::Map<String, serde_json::Value>, String> {
-    let v: serde_json::Value = serde_json::from_str(txt).map_err(|e| format!("verses json: {e}"))?;
-    Ok(match v.get("verses") {
-        Some(serde_json::Value::Object(m)) => m.clone(),
-        _ => v.as_object().cloned().unwrap_or_default(),
-    })
+/// Words recited before an ayah.
+pub struct Formula {
+    pub surah: Surah,
+    pub phonemes: String,
+    /// How many letters may differ.
+    pub edits: usize,
+}
+
+impl Formula {
+    fn new(surah: i64, ayah: i64, verse: &Verse, edits: usize) -> Self {
+        let phonemes = verse.phonemes.concat();
+        Self { surah: Surah::new(surah, std::iter::once((ayah, verse))), phonemes, edits }
+    }
+
+    /// The formulas that are not in the mushaf are numbered as ayahs of surah 0.
+    fn outside(ayah: i64, text: &str, phonemes: &str, edits: usize) -> Self {
+        let phonemes = phonemes.split(' ').map(String::from).collect();
+        Self::new(0, ayah, &Verse { text: text.into(), phonemes }, edits)
+    }
+
+    pub fn find(&self, text: &[char]) -> Option<Match> {
+        let long_enough = text.len() + 6 >= self.surah.letters.len();
+        long_enough.then(|| search::find(&self.phonemes, text, self.edits).first().copied()).flatten()
+    }
+}
+
+pub struct Formulas {
+    pub istiadha: Formula,
+    pub takbeer: Formula,
+    pub tasmee: Formula,
+    pub basmalah: Formula,
+}
+
+impl Formulas {
+    pub fn new(verses: &Verses) -> Option<Self> {
+        Some(Self {
+            istiadha: Formula::outside(
+                1,
+                "أَعُوذُ بِٱللَّهِ مِنَ ٱلشَّيْطَـٰنِ ٱلرَّجِيمِ",
+                "ءَعُۥۥذُ بِللَااهِ مِنَ ششَيطَاانِ ررَجِۦۦۦۦم",
+                11,
+            ),
+            takbeer: Formula::outside(2, "اللَّهُ أَكْبَرُ", "ءَللَااهُ ءَكڇبَر", 3),
+            tasmee: Formula::outside(3, "سَمِعَ اللَّهُ لِمَنْ حَمِدَهُ", "سَمِعَ للَااهُ لِمَںںں حَمِدَه", 5),
+            basmalah: Formula::new(1, 1, verses.get(&(1, 1))?, 8),
+        })
+    }
+}
+
+/// These ayahs hold words close to the takbir or tasmi', so neither is looked for next to them.
+pub fn resembles_prayer(surah: i64, ayah: i64) -> bool {
+    const AYAHS: [(i64, i64); 25] = [
+        (2, 253), (3, 181), (4, 153), (6, 19), (6, 78), (7, 28), (9, 3), (9, 72), (10, 61), (12, 31), (16, 41), (17, 21),
+        (18, 69), (21, 103), (29, 45), (30, 11), (32, 21), (34, 3), (36, 47), (39, 26), (40, 10), (40, 57), (43, 48),
+        (58, 1), (88, 24),
+    ];
+    AYAHS.contains(&(surah, ayah))
 }

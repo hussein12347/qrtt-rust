@@ -18,6 +18,7 @@ o = f"{ref}/rs"
 os.makedirs(o, exist_ok=True)
 J = lambda f: json.load(open(f, encoding="utf-8"))
 F = lambda f: np.fromfile(f, "<f4")
+segments = lambda vad: [dict(start=s["padded_start_sec"], end=s["padded_end_sec"]) for s in vad["segments"]]
 
 
 def W(n, x):
@@ -55,36 +56,23 @@ if "1" in ph and audio:
 if "2" in ph:
     run("phase2", pcm, f"{D}/onnx/silero_vad_half.onnx", f"{o}/vad.json")
     a, b = J(f"{ref}/vad.json"), J(f"{o}/vad.json")
-    a["segments"] = [
-        {
-            **{k: s[k] for k in ("segment_id", "start_sample", "end_sample")},
-            **{k: s[k + "_sec"] for k in ("raw_start", "raw_end", "padded_start", "padded_end")},
-        }
-        for s in a["segments"]
-    ]
-    a["pauses"] = [
-        dict(
-            start=p["start_sec"],
-            end=p["end_sec"],
-            duration=p["duration_sec"],
-            type=p["pause_type"],
-            cut_point=p["cut_point"],
-            min_energy_db=None if p["min_energy_db"] is None else round(p["min_energy_db"], 1),
-        )
-        for p in a["pauses"]
-    ]
+    a = {
+        "segments": segments(a),
+        "pauses": [
+            dict(
+                start=p["start_sec"],
+                end=p["end_sec"],
+                duration=p["duration_sec"],
+                type=p["pause_type"],
+                cut_point=p["cut_point"],
+                min_energy_db=round(p["min_energy_db"], 1),
+            )
+            for p in a["pauses"]
+        ],
+    }
     rep("P2 vad", leaves(a, b), f"{len(a['segments'])} segs {len(a['pauses'])} pauses")
 if "3" in ph:
-    s = W(
-        "segs_in.json",
-        [
-            {
-                **{k: s[k] for k in ("segment_id", "start_sample", "end_sample")},
-                **{k: s[k + "_sec"] for k in ("raw_start", "raw_end", "padded_start", "padded_end")},
-            }
-            for s in J(f"{ref}/vad.json")["segments"]
-        ],
-    )
+    s = W("segs_in.json", segments(J(f"{ref}/vad.json")))
     run("fbank", pcm, f"{o}/fb.f32")
     arr("P3a fbank", F(f"{ref}/fb.f32"), F(f"{o}/fb.f32"))
     os.remove(f"{o}/fb.f32")
@@ -106,7 +94,6 @@ if "4" in ph:
         f"{ref}/rec.json",
         f"{ref}/lp.f32",
         m["vocab"],
-        m["total_frames"],
         f"{D}/onnx/tokens.txt",
         f"{o}/aligned.json",
     )
