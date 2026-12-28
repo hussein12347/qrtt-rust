@@ -1,30 +1,43 @@
 # Verification
 
-Method: run the Python pipeline and the Rust binary on the same file with one ONNX
-thread on both sides, then compare every artifact field by field (`harness/compare.py`).
-Phases: P1 VAD pauses and cut points, P2 phoneme sequence and times, P4 matched ayahs,
-repetitions and words, P5 final timings, all five export files and the export schema.
+The Rust engine is compared with the Python pipeline value by value, with no tolerance. Each phase
+runs alone on the inputs Python's own phase received, then the whole pipeline runs from the audio
+file. [tests/parity](../tests/parity/README.md) explains how to repeat it.
 
-Reference environment: Python 3.10, numpy 2.2.6, onnxruntime 1.23.2, one thread;
-Rust built with GCC 14.2 for the C decoder.
+Environment: Windows 11 x64, MSVC, Python 3.11, numpy 2, ONNX Runtime 1.30.0 on both sides.
 
-| Recording | Nonzero diffs |
-| --- | --- |
-| wa0005, wa0006, wa7 | 0 |
-| wa7 as 22 kHz mono mp3 | 0 |
-| wa7 as 16 kHz wav | 0 |
-| wa7 as 48 kHz stereo mp3 | 0 |
-| wa7 as 44.1 kHz stereo wav | 0 |
-| wa7 as 44.1 kHz flac | 0 |
-| Bari 67, Bari 78 | 0 |
-| Turki 67 | 0 |
-| Juhani 67, Juhani 78 | 0 |
-| Majed 67, Majed 78 | 0 |
-| Swailem 67, Swailem 78 | 0 |
+## Phase by phase
 
-All 17 recordings: 0 nonzero diffs. The same 17 are re-run after every structural change
-and after the C ABI and HTTP server were added.
+18 recordings, 30 seconds to 2 hours: surahs 18, 36, 50, 55, 56, 67, 69, 70, 78, 112 (two reciters),
+and Islam Sobhi's 1, 2, 12, 20, 93, 109 and 114.
 
-Known residual: numpy's float32 `log10` uses SVML on AVX-512 and is not correctly
-rounded (1-2 ulp on 41% of frames, about 4e-6 dB). No threshold comparison flipped in
-any of the 17 recordings. It is a property of the Python reference, not of the port.
+| Phase | Compared | Recordings | Result |
+| --- | --- | --- | --- |
+| 1 Audio | every sample | 18 | identical |
+| 2 VAD | segments, pauses, cut points, levels | 18 | identical |
+| 3 Transcription | features, phonemes, recovered speech, log-probabilities | 18 | identical |
+| 4 CTC alignment | every phoneme's times and confidence | 18 | identical |
+| 5 Matching | ayahs, repetitions, words, times, scores | 18 | identical |
+| 6 Export | `output.json`, `output_min.json` | 18 | identical values; key order differs |
+| 7 Letters | every letter's times | 18 | identical |
+
+## Whole pipeline
+
+| Route | Checked | Result |
+| --- | --- | --- |
+| Command line | 5 recordings, up to 7 qiraat, 1, 2 and 4 threads: 87 files | identical |
+| C library | a file and samples, ONNX Runtime 1.23.2 and 1.30.0 | identical |
+| WebAssembly, Python's model outputs replayed | Hafs and Warsh | identical |
+| Real browser, its own audio decoder and `onnxruntime-web` | 45 words | same words; 43 identical, two ends 20 and 40 ms early |
+
+## Random inputs
+
+`fuzz.py` joins, cuts and corrupts recordings (wrong, missing, repeated and skipped sounds, noise,
+level changes) and compares phases 2 and 4 to 7. 468 cases found one rounding difference in the
+VAD's noise level; after the fix, 778 new cases were identical. In about 1% of the corrupted
+inputs Python itself stops with `MinimalTimingError`; those are not compared.
+
+## Not verified
+
+- Linux, macOS, iOS and Android have not been compared with Python.
+- Python's `--dir`, `--fast` and `--workers` options are not ported.

@@ -1,3 +1,13 @@
+## 0.3.0
+
+- Rebuilt Windows and Android libraries with fixes that make the timings equal to Python's.
+- Every qiraat works: the mapping files are now bundled.
+- Fixed Windows and Linux app builds, which could not find the native libraries.
+- `QrttWord.score` replaces `confidence`, which was always null.
+- `threads` defaults to the engine's own default (2), as in Python.
+- Removed `QrttResult.quranCaption`; the engine no longer produces that document.
+- The Windows C++ runtime DLLs are no longer needed.
+
 ## 0.2.2
 
 - Licence corrected. The engine is not MIT: it carries the upstream QuranReciteToText

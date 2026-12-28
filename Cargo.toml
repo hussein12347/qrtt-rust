@@ -2,21 +2,27 @@
 name = "qrtt_vad"
 version = "0.1.0"
 edition = "2021"
+description = "Quran Recite To Text - Rust: word and letter timings for Quran recitations"
+repository = "https://github.com/hussein12347/qrtt-rust"
 
 [features]
 default = ["native"]
-native = ["dep:ort", "dep:libloading", "dep:tiny_http"]
+native = ["dep:ort", "dep:ort-sys"]
 wasm = []
 
 [dependencies]
-ort = { version = "=2.0.0-rc.15", default-features = false, features = ["api-23", "load-dynamic", "std", "ndarray"], optional = true }
-ndarray = "0.16"
 rustfft = "6"
-libloading = { version = "0.8", optional = true }
-serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 regex = "1"
-tiny_http = { version = "0.12", optional = true }
+
+# ONNX Runtime is opened at run time from its own shared library...
+[target.'cfg(not(target_os = "ios"))'.dependencies]
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["api-23", "load-dynamic", "std"], optional = true }
+
+# ...except on iOS, where the app links it statically (the onnxruntime-c pod or xcframework).
+[target.'cfg(target_os = "ios")'.dependencies]
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["api-23", "std"], optional = true }
+ort-sys = { version = "=2.0.0-rc.15", default-features = false, features = ["disable-linking"], optional = true }
 
 [profile.release]
 opt-level = 3
@@ -32,7 +38,7 @@ crate-type = ["rlib", "cdylib", "staticlib"]
 
 [[bin]]
 name = "qrtt_vad"
-path = "src/run.rs"
+path = "src/main.rs"
 required-features = ["native"]
 
 [[bin]]

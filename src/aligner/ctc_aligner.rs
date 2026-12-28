@@ -8,9 +8,6 @@ const NEG: f32 = -1e30;
 const NEG_LIMIT: f32 = -1e29;
 
 pub struct CoreOut {
-    pub l: usize,
-    pub band_width: usize,
-    pub s_base: Vec<i32>,
     pub raw_starts: Vec<i32>,
     pub raw_ends: Vec<i32>,
     pub peak_frames: Vec<i32>,
@@ -168,11 +165,12 @@ pub fn align_core(
             backtrack[t * band_width + (s - base)] = best;
             if max_v > NEG_LIMIT {
                 let tok = s_array[s];
-                let mut emit = lp[t * vocab + tok as usize];
+                // Summed in f64 and rounded once on store, as numba types this expression.
+                let mut emit = lp[t * vocab + tok as usize] as f64;
                 if tok == b_id {
-                    emit -= blank_penalty;
+                    emit -= blank_penalty as f64;
                 }
-                v_curr[s] = max_v + emit;
+                v_curr[s] = (max_v as f64 + emit) as f32;
             }
         }
         std::mem::swap(&mut v_prev, &mut v_curr);
@@ -251,15 +249,15 @@ pub fn align_core(
                     }
                 }
             }
-            let diff = max_lp - runner;
-            peak_conf[k] = if diff > 0.1 { diff } else { 0.1 };
+            let diff = max_lp as f64 - runner as f64;
+            peak_conf[k] = if diff > 0.1 { diff as f32 } else { 0.1 };
         } else {
             peak_frames[k] = -1;
             peak_conf[k] = 0.5;
         }
     }
 
-    CoreOut { l, band_width, s_base, raw_starts, raw_ends, peak_frames, peak_conf }
+    CoreOut { raw_starts, raw_ends, peak_frames, peak_conf }
 }
 
 // ---------------------------------------------------------------------------
@@ -817,34 +815,6 @@ fn find_plosive_closure_offset(
     None
 }
 
-fn median_f64(v: &[f32]) -> f64 {
-    let mut s = v.to_vec();
-    s.sort_by(|a, b| a.partial_cmp(b).unwrap());
-    let n = s.len();
-    if n == 0 {
-        return f64::NAN;
-    }
-    if n % 2 == 1 {
-        s[n / 2] as f64
-    } else {
-        (s[n / 2 - 1] as f64 + s[n / 2] as f64) * 0.5
-    }
-}
-
-fn median_f32(v: &[f32]) -> f32 {
-    let mut s = v.to_vec();
-    s.sort_by(|a, b| a.partial_cmp(b).unwrap());
-    let n = s.len();
-    if n == 0 {
-        return f32::NAN;
-    }
-    if n % 2 == 1 {
-        s[n / 2]
-    } else {
-        (s[n / 2 - 1] + s[n / 2]) * 0.5
-    }
-}
-
 fn is_pause_gap_between(
     rms_db: &[f32],
     speech_p85: f64,
@@ -872,7 +842,7 @@ fn is_pause_gap_between(
     }
     if !is_sustained {
         let interior: &[f32] = if sub.len() >= 6 { &sub[1..sub.len() - 1] } else { sub };
-        if median_f64(interior) < speech_p85 - 9.0
+        if f64::from(np::median(interior)) < speech_p85 - 9.0
             || interior.iter().filter(|&&v| (v as f64) < speech_p85 - 12.0).count() >= 4
         {
             return true;
@@ -1516,18 +1486,6 @@ pub fn finalize_aligned_times(
     (s, e)
 }
 
-pub struct PipelineOut {
-    pub acoustic_starts: Vec<i32>,
-    pub acoustic_ends: Vec<i32>,
-    pub logprob_starts: Vec<i32>,
-    pub logprob_ends: Vec<i32>,
-    pub fin1_s: Vec<f64>,
-    pub fin1_e: Vec<f64>,
-    pub fin2_s: Vec<f64>,
-    pub fin2_e: Vec<f64>,
-    pub tokens: Vec<serde_json::Value>,
-}
-
 #[allow(clippy::too_many_arguments)]
 pub fn run_pipeline(
     raw_starts: &[i32],
@@ -1546,12 +1504,10 @@ pub fn run_pipeline(
     lookahead: f64,
     frame_step: f64,
     duration: f64,
-) -> PipelineOut {
+) -> Vec<serde_json::Value> {
     let mut rs = raw_starts.to_vec();
     let mut re_ = raw_ends.to_vec();
     apply_acoustic_held_blank(&mut rs, &mut re_, total_frames, lookahead, frame_step, audio, pauses);
-    let acoustic_starts = rs.clone();
-    let acoustic_ends = re_.clone();
     let (mut base_s, base_e) = finalize_aligned_times(&rs, &re_, lookahead, frame_step, true, audio, names);
     let rs_pre = rs.clone();
     apply_logprob_held_blank(
@@ -1568,11 +1524,7 @@ pub fn run_pipeline(
         lookahead,
         frame_step,
     );
-    let logprob_starts = rs.clone();
-    let logprob_ends = re_.clone();
     let (mut s_secs, e_secs) = finalize_aligned_times(&rs, &re_, lookahead, frame_step, true, audio, names);
-    let fin2_s = s_secs.clone();
-    let fin2_e = e_secs.clone();
     for k in 0..s_secs.len() {
         if rs[k] == rs_pre[k] && (s_secs[k] - base_s[k]).abs() > 1e-4 {
             let prev_e = if k == 0 { 0.0 } else { e_secs[k - 1] };
@@ -1628,17 +1580,7 @@ pub fn run_pipeline(
             "baseline_end": bend,
         }));
     }
-    PipelineOut {
-        acoustic_starts,
-        acoustic_ends,
-        logprob_starts,
-        logprob_ends,
-        fin1_s: base_s,
-        fin1_e: base_e,
-        fin2_s,
-        fin2_e,
-        tokens,
-    }
+    tokens
 }
 
 // ---------------------------------------------------------------------------
@@ -1800,7 +1742,7 @@ pub fn find_idgham_release_boundary(
             }
         }
         let vd_mid = crate::np::mean_f32(&rv) - crate::np::mean_f32(&lv);
-        if kp == 0 && (vs[0] - vs[nf - 1]) >= 0.60 && vd_mid <= -0.45 {
+        if kp == 0 && (vs[0] - vs[nf - 1]) as f64 >= 0.60 && vd_mid as f64 <= -0.45 {
             return None;
         }
         if f0 >= 2 {
@@ -1809,7 +1751,7 @@ pub fn find_idgham_release_boundary(
                 if npf >= 3 {
                     let pre_rise = crate::np::mean_f32(&fpre[2 * 23 + 3..2 * 23 + 18])
                         - crate::np::mean_f32(&fpre[3..18]);
-                    if pre_rise >= 0.60 && vd_mid <= 0.30 {
+                    if pre_rise as f64 >= 0.60 && vd_mid as f64 <= 0.30 {
                         return None;
                     }
                 }

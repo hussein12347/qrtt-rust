@@ -22,14 +22,13 @@ private interface QrttLibrary : Library {
 
 class QrttException(message: String) : Exception(message)
 
-/** The five artifact documents, keyed by file name. */
+/** The artifact documents, keyed by file name. */
 class QrttResult(private val artifacts: Map<String, JSONObject>) {
     operator fun get(name: String): JSONObject? = artifacts[name]
     val output: JSONObject get() = artifacts.getValue("output.json")
     val phonemes: JSONObject get() = artifacts.getValue("ctc_aligned_phonemes.json")
     val raw: JSONObject get() = artifacts.getValue("raw_transcription.json")
     val recovery: JSONObject get() = artifacts.getValue("recovered_speech.json")
-    val qurancaption: JSONObject get() = artifacts.getValue("qurancaption_segments.json")
 }
 
 class QrttEngine private constructor(private val handle: Pointer) : java.io.Closeable {
@@ -43,13 +42,14 @@ class QrttEngine private constructor(private val handle: Pointer) : java.io.Clos
          * @param modelPath the CTC model, `zipformer_p_arabic_v3.int8.onnx`. This is the
          *   only file the app supplies; the download link is in the README. Null leaves
          *   the engine's default, `<dataDir>/onnx/zipformer_p_arabic_v3.int8.onnx`.
+         * @param threads 0 is the engine's default; the model's output depends slightly on it.
          */
         fun create(
             dataDir: String,
             modelPath: String? = null,
             qiraat: String = "hafs",
             blankPenalty: Float = 4.0f,
-            threads: Int = 1,
+            threads: Int = 0,
         ): QrttEngine {
             val abi = lib.qrtt_abi_version()
             if (abi != 1) throw QrttException("qrtt ABI mismatch: library $abi, binding 1")

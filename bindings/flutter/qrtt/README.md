@@ -23,7 +23,7 @@ engine.close();
 ```
 
 `Qrtt.open()` installs the bundled data into the app's support directory on first call
-(about 12 MB, once per install).
+(about 16 MB, once per install).
 
 ## Three ways to give the app the model
 
@@ -75,9 +75,9 @@ final engine = await Qrtt.open();     // picks up that file
 
 | Piece | Size | How it arrives |
 | --- | --- | --- |
-| Rust engine (`libqrtt_vad.so` / `qrtt_vad.dll`, and the C++ runtime DLLs on Windows) | 4-6 MB per platform | inside the package |
+| Rust engine (`libqrtt_vad.so` / `qrtt_vad.dll`) | 4-6 MB per platform | inside the package |
 | ONNX Runtime 1.23.2 | 22 MB (Linux, Windows) | inside the package; on Android it comes from the `onnxruntime-android` Gradle dependency |
-| Reference data: `ordered_quran_phonemes.json`, `ph_index.npy`, `ref_norm_ph.txt`, `surah_info.json`, `onnx/tokens.txt` | 10.4 MB | inside the package, as Flutter assets, installed once on first run |
+| Reference data and qiraat mappings | 15 MB | inside the package, as Flutter assets, installed once on first run |
 | Silero VAD model (`silero_vad_half.onnx`) | 1.3 MB | inside the package (MIT) |
 | CTC model `zipformer_p_arabic_v3.int8.onnx` | 72.7 MB | **you supply it**: download link above, or `QrttModel.download()` |
 
@@ -85,50 +85,30 @@ final engine = await Qrtt.open();     // picks up that file
 
 | Platform | State |
 | --- | --- |
-| Linux x64 | engine bundled, built and tested here: `flutter test` transcribes a real recitation through this package's own FFI code |
-| Windows x64 | engine and all DLLs bundled; cross-built with llvm-mingw and import-checked, but not run (no Windows machine here) |
-| Android | engine bundled for `arm64-v8a`, `armeabi-v7a` and `x86_64` (NDK r27c), ONNX Runtime pulled in by Gradle; cross-built, not run on a device |
-| iOS, macOS | not bundled. The engine has to be built on a Mac (`cargo build --release --target aarch64-apple-ios`, then add the static library to the Xcode project). The Dart side already loads it with `DynamicLibrary.process()` |
+| Windows x64 | tests pass, and a release app was built and run (Hafs and Warsh) |
+| Android | libraries for `arm64-v8a`, `armeabi-v7a` and `x86_64` built with NDK r28; ONNX Runtime comes from Gradle; not run on a device |
+| Linux x64 | the bundled library predates the latest accuracy fixes: run `tool/build_native.sh` on Linux |
+| iOS, macOS | not bundled. Build the static library on a Mac (see `docs/integration.md`) and add it to the Xcode project |
+
+`runFile` blocks until it finishes. Open and use the engine in a background isolate to keep the
+app responsive.
 
 Audio decoding happens inside the engine (miniaudio), so mp3, wav, flac and ogg work
 with no platform plugins. For hosts that decode audio themselves, `runPcm` takes mono
 float samples at 16 kHz.
 
-## Building it
+## Testing it
 
-```
-flutter pub get
-LD_LIBRARY_PATH=native/linux-x64 QRTT_TEST_AUDIO=recitation.mp3 \
-  QRTT_TEST_MODEL=/path/to/zipformer_p_arabic_v3.int8.onnx flutter test
-```
-
-The three tests check the library loads and speaks ABI 1, every bundled asset is
-readable through `rootBundle`, and (when you pass an audio file and the model) a real
-recitation transcribes into words with sane timings.
+Set `QRTT_TEST_AUDIO` to a recitation, `QRTT_TEST_MODEL` to the CTC model and `ORT_DYLIB_PATH` to the
+ONNX Runtime library in `native/<platform>/`, then run `flutter test`.
 
 ## Accuracy
 
-The engine is a line-for-line port of the Python reference, and on Linux x64 it matches
-it bit for bit: 17 recordings, zero differing timings. On other platforms the pipeline
-is the same code but the C audio decoder is compiled by a different compiler, so decoded
-samples can differ in the last bits; no timing decision changed in anything measured.
+The engine returns the same values as the Python pipeline; the repository's
+`docs/verification.md` says on which platforms this was measured.
 
 ## Licences
 
-| Piece | Licence | Can this package redistribute it? |
-| --- | --- | --- |
-| Engine code (this package, `qrtt_vad`) | MIT | yes |
-| ONNX Runtime | MIT | yes |
-| Silero VAD model | MIT | yes |
-| Reference data (`ordered_quran_phonemes.json`, `ph_index.npy`, `ref_norm_ph.txt`, `surah_info.json`, `tokens.txt`) | the upstream project publishes no licence file | bundled here on the assumption that it is meant to be used; check with the upstream author before publishing on pub.dev |
-| CTC model `zipformer_p_arabic_v3.int8.onnx` | the upstream project publishes no licence file | **not bundled**, which is why the model is a download |
-
-If your app bundles the model as an asset, that is redistribution too: the model's
-upstream project publishes no licence file, so ask its author for permission before
-shipping the file inside an app, or ship it as a download instead.
-
-If you publish this package, keep those two rows in mind: the upstream repository
-(`Iam-Muslim/QuranReciteToText`) and the model release (`Iam-Muslim/Natlu`) carry no
-licence file, so the safest route is to ask the author for a written permission, or to
-publish the package without the data assets and have the app fetch them the same way it
-fetches the model.
+The engine and the reference data follow the QuranReciteToText covenant in `LICENSE`: free for all
+end users, no commercial use, and the terms pass through to every derivative. ONNX Runtime and the
+Silero VAD model are MIT. The CTC model belongs to its own project and is not bundled.

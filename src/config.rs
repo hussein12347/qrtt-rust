@@ -10,6 +10,8 @@ use crate::vad::Segment;
 
 pub const FRAME_STEP: f64 = 0.04;
 pub const BLANK_ID: usize = 250;
+/// Encoder right context of the CTC model, in 40 ms frames.
+pub const LOOKAHEAD_FRAMES: f64 = 6.375;
 pub const EDGE_TOLERANCE_S: f64 = 0.40;
 const BLANK_FILL: f32 = -50.0;
 
@@ -91,13 +93,4 @@ pub fn assemble(audio_duration: f64, segments: &[Segment], results: &[SegResult]
     }
     phonemes.sort_by(|a, b| a.start.partial_cmp(&b.start).unwrap_or(std::cmp::Ordering::Equal));
     Assembly { total_frames, vocab, logprobs, phonemes }
-}
-
-pub fn fnv1a(bytes: &[u8]) -> String {
-    let mut h: u64 = 0xcbf29ce484222325;
-    for b in bytes {
-        h ^= *b as u64;
-        h = h.wrapping_mul(0x100000001b3);
-    }
-    format!("{h:016x}")
 }

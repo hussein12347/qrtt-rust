@@ -1,7 +1,6 @@
 //! Global surah discovery: normalized phonetic index search (mirrors matching/detector.py part 1).
 
 use std::collections::HashMap;
-use std::fs;
 
 use super::kernels::{bit_parallel_search, refine_match_start};
 use super::phonetics::normalize_phoneme_query;
@@ -110,11 +109,6 @@ pub fn read_npy_u16_bytes(bytes: &[u8]) -> Result<(Vec<u16>, usize, usize), Stri
 }
 
 /// Reads a C-order 2-D `<u2` .npy file (shape, rows, cols).
-pub fn read_npy_u16(path: &str) -> std::io::Result<(Vec<u16>, usize, usize)> {
-    let bytes = fs::read(path)?;
-    read_npy_u16_bytes(&bytes).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
-}
-
 pub struct PhoneticSearch {
     pub ref_ph_norm: String,
     pub ref_codes: Vec<i32>,
@@ -166,16 +160,6 @@ impl PhoneticSearch {
         }
         self.is_loaded = true;
         Ok(())
-    }
-
-    pub fn load(&mut self, ref_path: &str, npy_path: &str) -> std::io::Result<()> {
-        if self.is_loaded {
-            return Ok(());
-        }
-        let raw = fs::read_to_string(ref_path)?;
-        let bytes = fs::read(npy_path)?;
-        self.load_from_bytes(&raw, &bytes)
-            .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
     }
 
     pub fn get_ayah_norm_prefix(&self, surah: i32, ayah: i32, max_chars: usize) -> String {
@@ -259,9 +243,6 @@ pub struct SurahDetectionResult {
     pub surah: i32,
     pub start_ayah: i32,
     pub end_ayah: Option<i32>,
-    pub start_time: f64,
-    pub end_time: f64,
-    pub confidence: f64,
     pub token_start_idx: i32,
     pub token_end_idx: i32,
 }
@@ -543,9 +524,6 @@ impl SurahDetector {
                 surah: 1,
                 start_ayah: 1,
                 end_ayah: Some(1),
-                start_time: 0.0,
-                end_time: 0.0,
-                confidence: 1.0,
                 token_start_idx: 0,
                 token_end_idx: -1,
             };
@@ -696,7 +674,6 @@ impl SurahDetector {
             best_list.sort_by(|a, b| {
                 (a.0, a.1).partial_cmp(&(b.0, b.1)).unwrap_or(std::cmp::Ordering::Equal)
             });
-            let best_norm = best_list[0].1;
             let best_offset = best_list[0].3;
 
             let min_dist = best_list[0].0;
@@ -757,9 +734,6 @@ impl SurahDetector {
                 surah: best_surah,
                 start_ayah,
                 end_ayah: confirmed_end_ayah,
-                start_time: aligned[0].start,
-                end_time: aligned[total_toks - 1].end,
-                confidence: 0.5f64.max(1.0 - best_norm),
                 token_start_idx: 0,
                 token_end_idx: -1,
             };
@@ -769,9 +743,6 @@ impl SurahDetector {
             surah: 1,
             start_ayah: 1,
             end_ayah: None,
-            start_time: aligned[0].start,
-            end_time: aligned[total_toks - 1].end,
-            confidence: 0.5,
             token_start_idx: 0,
             token_end_idx: -1,
         }
@@ -791,9 +762,6 @@ impl SurahDetector {
                 surah: 1,
                 start_ayah: 1,
                 end_ayah: Some(1),
-                start_time: 0.0,
-                end_time: 0.0,
-                confidence: 1.0,
                 token_start_idx: 0,
                 token_end_idx: 0,
             }];
@@ -1100,19 +1068,10 @@ impl SurahDetector {
                 }
             }
 
-            let norm_vals: Vec<f64> = if surah_hits.is_empty() {
-                cluster.iter().map(|c| c.3).collect()
-            } else {
-                surah_hits.iter().map(|c| c.3).collect()
-            };
-            let avg_norm = norm_vals.iter().sum::<f64>() / norm_vals.len() as f64;
             results.push(SurahDetectionResult {
                 surah,
                 start_ayah: s_ayah,
                 end_ayah: confirmed_end,
-                start_time: aligned[tok_start as usize].start,
-                end_time: aligned[(tok_end - 1).min(total_toks as i32 - 1) as usize].end,
-                confidence: crate::np::round_dec(0.5f64.max(1.0 - avg_norm), 2),
                 token_start_idx: tok_start,
                 token_end_idx: tok_end,
             });

@@ -32,6 +32,15 @@ https://github.com/Iam-Muslim/Natlu/releases/download/models-latest/zipformer_p_
 
 ## What the library ships
 
+The libraries and data are not duplicated on `main`. Copy them from the Flutter package first, from
+this folder:
+
+```
+cp -r ../../flutter/qrtt/android/src/main/jniLibs/* qrtt/src/main/jniLibs/
+cp -r ../../flutter/qrtt/assets/data/* qrtt/src/main/assets/qrtt-data/
+cp ../../flutter/qrtt/assets/models/silero_vad_half.onnx qrtt/src/main/assets/qrtt-data/onnx/
+```
+
 | Piece | Where |
 | --- | --- |
 | `libqrtt_vad.so` for arm64-v8a, armeabi-v7a, x86_64 | `src/main/jniLibs/<abi>/` |
@@ -50,13 +59,10 @@ engine reads them from there.
 
 The example app is `:example`.
 
-## Status, honestly
+## Status
 
-The Kotlin code and the module layout were written and reviewed here, and the native
-libraries were built with NDK r27c and checked to export all 8 C symbols, but this module
-has **not** been compiled with Gradle or run on a device: the build environment has no
-Android SDK. The Dart/Flutter package that wraps the same libraries is the one that was
-built and tested.
+The engine libraries are built with NDK r28. The module itself has not been compiled with Gradle or
+run on a device.
 
 ## Licences
 

@@ -8,48 +8,54 @@
       li { font-variant-numeric: tabular-nums; }
       #status { color: #555; margin: 12px 0; }
     </style>
+    <script type="importmap">
+      { "imports": { "onnxruntime-web/wasm": "../node_modules/onnxruntime-web/dist/ort.wasm.min.mjs" } }
+    </script>
   </head>
   <body>
     <h1>qrtt-web example</h1>
-    <p>Pick a recitation. The page sends it to the local engine server.</p>
-    <input type="file" accept="audio/*" id="file" />
-    <p id="status">Waiting.</p>
+    <p>
+      Serve this package's folder with any static server after <code>npm install</code>, with the
+      engine's data folder next to this page as <code>example/data/</code>.
+    </p>
+    <input type="file" accept="audio/*" id="file" disabled />
+    <p id="status">Loading the engine...</p>
     <ol id="words"></ol>
 
     <script type="module">
-      import { QrttClient } from '../index.js';
+      import * as ort from 'onnxruntime-web/wasm';
+      import { QrttEngine, decodeToPcm16k } from '../index.js';
 
-      const client = new QrttClient({ baseUrl: 'http://127.0.0.1:8787' });
+      const input = document.getElementById('file');
       const status = document.getElementById('status');
       const list = document.getElementById('words');
 
-      status.textContent = (await client.health())
-        ? 'Engine reachable.'
-        : 'Engine not reachable. Start it with: qrtt_vad --serve --port 8787 --data-dir ./data';
+      const engine = await QrttEngine.load({ ort, assets: new URL('./data/', import.meta.url).href })
+        .catch((err) => { status.textContent = `Failed: ${err.message}`; throw err; });
+      status.textContent = 'Pick a recitation.';
+      input.disabled = false;
 
-      document.getElementById('file').addEventListener('change', async (e) => {
-        const file = e.target.files[0];
+      input.addEventListener('change', async () => {
+        const file = input.files[0];
         if (!file) return;
-        list.innerHTML = '';
-        status.textContent = 'Transcribing...';
+        input.disabled = true;
+        list.replaceChildren();
         try {
-          const out = await client.transcribeFile(file);
-          let n = 0;
-          for (const surah of out.artifacts['output.json'].surahs) {
-            for (const ayah of surah.ayahs) {
-              for (const seg of ayah.segments || []) {
-                for (const w of seg.words || []) {
-              const li = document.createElement('li');
-                  li.textContent = `${w.word}  ${w.start.toFixed(3)}s - ${w.end.toFixed(3)}s`;
-                  list.appendChild(li);
-                  n += 1;
-                }
-              }
-            }
+          const pcm = await decodeToPcm16k(await file.arrayBuffer());
+          const result = await engine.align(pcm, {
+            onProgress: ({ stage, percent }) => { status.textContent = `${stage} ${percent.toFixed(0)}%`; },
+          });
+          const words = result.surahs.flatMap((s) => s.ayahs).flatMap((a) => a.segments).flatMap((s) => s.words);
+          for (const w of words) {
+            const li = document.createElement('li');
+            li.textContent = `${w.word}  ${w.start.toFixed(3)}s - ${w.end.toFixed(3)}s`;
+            list.append(li);
           }
-          status.textContent = `${n} words`;
+          status.textContent = `${words.length} words`;
         } catch (err) {
           status.textContent = `Failed: ${err.message}`;
+        } finally {
+          input.disabled = false;
         }
       });
     </script>

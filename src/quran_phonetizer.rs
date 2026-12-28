@@ -25,7 +25,6 @@ impl MappingPos {
 
 #[derive(Clone, Copy, Debug)]
 struct TajPart {
-    id: u64,
     is_pivot_start: bool,
     taj_type: i32,
 }
@@ -115,9 +114,7 @@ pub struct PhonetizerMappings {
     prev_pos: Option<(usize, usize)>,
     uth_cursor: Option<usize>,
     taj_parts: TajParts,
-    taj_to_id: HashMap<&'static str, u64>,
     taj_to_first_to_watch: HashMap<&'static str, bool>, // true = TAJ, false = DEP
-    next_id: u64,
 }
 
 impl PhonetizerMappings {
@@ -135,16 +132,13 @@ impl PhonetizerMappings {
             prev_pos: None,
             uth_cursor: None,
             taj_parts: TajParts::new(),
-            taj_to_id: HashMap::new(),
             taj_to_first_to_watch: HashMap::new(),
-            next_id: 1,
         }
     }
 
     fn reset(&mut self) {
         self.uth_cursor = None;
         self.prev_pos = None;
-        self.taj_to_id.clear();
         self.taj_to_first_to_watch.clear();
     }
 
@@ -338,9 +332,6 @@ impl PhonetizerMappings {
             .entry(parsed_taj_tag)
             .or_insert(dep_idx == -1);
         if (dep_idx == 0 && !first_is_taj) || (dep_idx == -1 && first_is_taj) {
-            let id = self.next_id;
-            self.next_id += 1;
-            self.taj_to_id.insert(parsed_taj_tag, id);
         }
         let ok = match cond {
             TajCond::None => true,
@@ -354,11 +345,9 @@ impl PhonetizerMappings {
             }
         };
         if ok {
-            let id = *self.taj_to_id.get(parsed_taj_tag).unwrap_or(&0);
             self.taj_parts.insert(
                 new_ph_start,
                 TajPart {
-                    id,
                     is_pivot_start: dep_idx == -1,
                     taj_type,
                 },
@@ -366,7 +355,6 @@ impl PhonetizerMappings {
             self.taj_parts.insert(
                 new_ph_end,
                 TajPart {
-                    id,
                     is_pivot_start: false,
                     taj_type,
                 },
@@ -413,11 +401,6 @@ fn expand_rep(parts: &[RepPart], caps: &regex::Captures) -> String {
             RepPart::Str(s) => out.push_str(s),
             RepPart::Id(i) => {
                 if let Some(m) = caps.get(i) {
-                    out.push_str(m.as_str());
-                }
-            }
-            RepPart::Name(n) => {
-                if let Some(m) = caps.name(n) {
                     out.push_str(m.as_str());
                 }
             }

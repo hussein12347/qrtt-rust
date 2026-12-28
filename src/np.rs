@@ -49,19 +49,34 @@ pub fn mean_bool(a: &[bool]) -> f64 {
     c as f64 / a.len() as f64
 }
 
-/// np.percentile(..., method="linear") for a float32 array: f64 lerp, cast back to f32.
+/// `np.percentile(values, q)` for a float32 array and a scalar `q`. Like numpy 2.x, the
+/// interpolation runs in float32 and measures from the nearer neighbour. Sorts `values`.
 pub fn percentile_linear(values: &mut [f32], q: f64) -> f32 {
     values.sort_by(|a, b| a.partial_cmp(b).unwrap());
-    let n = values.len();
-    if n == 1 {
-        return values[0];
-    }
-    let idx = q / 100.0 * (n as f64 - 1.0);
+    let last = values.len() - 1;
+    let idx = q / 100.0 * last as f64;
     let lo = idx.floor() as usize;
-    let hi = (lo + 1).min(n - 1);
-    let frac = idx - lo as f64;
-    let v = values[lo] as f64 + (values[hi] as f64 - values[lo] as f64) * frac;
-    v as f32
+    let (a, b) = (values[lo], values[(lo + 1).min(last)]);
+    let t = idx - lo as f64;
+    if t >= 0.5 {
+        b - (b - a) * (1.0 - t) as f32
+    } else {
+        a + (b - a) * t as f32
+    }
+}
+
+/// `np.median` of a float32 array: the middle pair is averaged in float32.
+pub fn median(values: &[f32]) -> f32 {
+    let mut s = values.to_vec();
+    s.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    let n = s.len();
+    if n == 0 {
+        f32::NAN
+    } else if n % 2 == 1 {
+        s[n / 2]
+    } else {
+        (s[n / 2 - 1] + s[n / 2]) / 2.0
+    }
 }
 
 /// Python's round(x, ndigits): round the exact binary value, ties to even, via decimal formatting.

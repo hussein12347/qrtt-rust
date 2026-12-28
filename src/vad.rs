@@ -129,38 +129,14 @@ impl Silero {
 pub const SR: usize = 16000;
 pub const FRAME_STEP: f64 = 0.040;
 
-#[derive(Clone)]
-pub struct Params {
-    pub silero_threshold: f32,
-    pub madd_periodicity_th: f32,
-    pub madd_min_energy_db: f64,
-    pub min_pause_s: f64,
-    pub min_sakt_s: f64,
-    pub closure_max_s: f64,
-    pub hangover_s: f64,
-    pub max_pad_s: f64,
-    pub preroll_s: f64,
-    pub adaptive: bool,
-    pub clip_audio_peaks: bool,
-}
-
-impl Default for Params {
-    fn default() -> Self {
-        Self {
-            silero_threshold: 0.45,
-            madd_periodicity_th: 0.45,
-            madd_min_energy_db: -38.0,
-            min_pause_s: 0.20,
-            min_sakt_s: 0.16,
-            closure_max_s: 0.14,
-            hangover_s: 0.08,
-            max_pad_s: 0.25,
-            preroll_s: 0.20,
-            adaptive: true,
-            clip_audio_peaks: true,
-        }
-    }
-}
+const SILERO_THRESHOLD: f32 = 0.45;
+const MADD_PERIODICITY_TH: f32 = 0.45;
+const MIN_PAUSE_S: f64 = 0.20;
+const MIN_SAKT_S: f64 = 0.16;
+const CLOSURE_MAX_S: f64 = 0.14;
+const HANGOVER_S: f64 = 0.08;
+const MAX_PAD_S: f64 = 0.25;
+const VALLEY_MARGIN_RATIO: f64 = 0.15;
 
 pub struct Segment {
     pub segment_id: usize,
@@ -181,16 +157,22 @@ pub struct Pause {
     pub cut_point: Option<f64>,
 }
 
-pub struct DebugArrays {
-    pub num_windows: usize,
-    pub energy_db: Vec<f32>,
-    pub lowband_db: Vec<f32>,
-    pub flatness: Vec<f32>,
-    pub pitch_ac: Vec<f32>,
-    pub probs: Vec<f32>,
-    pub speech_frame: Vec<bool>,
-    pub smoothed: Vec<bool>,
-    pub raw_intervals: Vec<(f64, f64)>,
+/// Per-window acoustic features, computed before the Silero model runs.
+pub struct Features {
+    windows: Vec<f32>,
+    energy_db: Vec<f32>,
+    lowband_db: Vec<f32>,
+    flatness: Vec<f32>,
+    /// Silence valleys (window indices) where long audio is split into parallel streams.
+    pub split_points: Vec<usize>,
+    silence_threshold: f64,
+    noise_floor: f64,
+}
+
+impl Features {
+    pub fn num_windows(&self) -> usize {
+        self.energy_db.len()
+    }
 }
 
 pub struct VadResult {
@@ -199,11 +181,9 @@ pub struct VadResult {
     pub cut_points: Vec<f64>,
     pub noise_floor: f64,
     pub silence_threshold: f64,
-    pub debug: DebugArrays,
 }
 
-/// Precompute silence-valley split points matching `detect` (empty/single if `n_win <= 3000`).
-pub fn compute_energy_and_splits(audio: &[f32], p: &Params) -> (Vec<f32>, Vec<f32>, Vec<f32>, Vec<usize>, f64, f64) {
+pub fn features(audio: &[f32]) -> Features {
     let total = audio.len();
     let n_win = (total + WINDOW - 1) / WINDOW;
     let mut windows = vec![0f32; n_win * WINDOW];
@@ -250,14 +230,13 @@ pub fn compute_energy_and_splits(audio: &[f32], p: &Params) -> (Vec<f32>, Vec<f3
         flatness.push(geo / arith);
     }
 
-    let (thr, noise_floor) = if p.adaptive && !energy_db.is_empty() {
+    let (thr, noise_floor) = if !energy_db.is_empty() {
         let p05 = percentile_linear(&mut energy_db.clone(), 5.0) as f64;
         let p85 = percentile_linear(&mut energy_db.clone(), 85.0) as f64;
         ((p05 + 4.0).min(p85 - 8.0), p05)
     } else {
         (-42.0, -42.0)
     };
-    let _ = p.madd_min_energy_db;
 
     let mut split_points = vec![0usize];
     if n_win > 3000 {
@@ -280,78 +259,32 @@ pub fn compute_energy_and_splits(audio: &[f32], p: &Params) -> (Vec<f32>, Vec<f3
     }
     split_points.push(n_win);
 
-    (energy_db, lowband_db, flatness, split_points, thr, noise_floor)
+    Features { windows, energy_db, lowband_db, flatness, split_points, silence_threshold: thr, noise_floor }
 }
 
+/// Runs Silero over every window: long audio as parallel streams split at silence valleys.
 #[cfg(feature = "native")]
-pub fn detect(audio: &[f32], p: &Params, silero: &mut Silero) -> Result<VadResult, String> {
-    let total = audio.len();
-    if total == 0 {
-        return detect_with_probs(audio, p, &[]);
-    }
-    let n_win = (total + WINDOW - 1) / WINDOW;
-    let mut windows = vec![0f32; n_win * WINDOW];
-    windows[..total].copy_from_slice(audio);
-    let (energy_db, lowband_db, flatness, split_points, thr, noise_floor) =
-        compute_energy_and_splits(audio, p);
-
-    let probs = if n_win > 3000 {
-        silero.run_batched(&windows, &split_points)?
+pub fn speech_probs(f: &Features, silero: &mut Silero) -> Result<Vec<f32>, String> {
+    if f.num_windows() > 3000 {
+        silero.run_batched(&f.windows, &f.split_points)
     } else {
-        silero.run_single(&windows)?
-    };
-    detect_from_features(audio, &windows, p, probs, energy_db, lowband_db, flatness, thr, noise_floor)
-}
-
-/// Runs the full VAD post-processing pipeline from externally computed Silero probs (WASM host).
-pub fn detect_with_probs(audio: &[f32], p: &Params, probs: &[f32]) -> Result<VadResult, String> {
-    let total = audio.len();
-    if total == 0 {
-        return Ok(VadResult {
-            segments: vec![],
-            pauses: vec![],
-            cut_points: vec![],
-            noise_floor: -42.0,
-            silence_threshold: -42.0,
-            debug: DebugArrays {
-                num_windows: 0,
-                energy_db: vec![],
-                lowband_db: vec![],
-                flatness: vec![],
-                pitch_ac: vec![],
-                probs: vec![],
-                speech_frame: vec![],
-                smoothed: vec![],
-                raw_intervals: vec![],
-            },
-        });
+        silero.run_single(&f.windows)
     }
-    let n_win = (total + WINDOW - 1) / WINDOW;
-    let mut windows = vec![0f32; n_win * WINDOW];
-    windows[..total].copy_from_slice(audio);
-    let (energy_db, lowband_db, flatness, _split_points, thr, noise_floor) =
-        compute_energy_and_splits(audio, p);
-    detect_from_features(audio, &windows, p, probs.to_vec(), energy_db, lowband_db, flatness, thr, noise_floor)
 }
 
-#[allow(clippy::too_many_arguments)]
-fn detect_from_features(
-    audio: &[f32],
-    windows: &[f32],
-    p: &Params,
-    probs: Vec<f32>,
-    energy_db: Vec<f32>,
-    lowband_db: Vec<f32>,
-    flatness: Vec<f32>,
-    thr: f64,
-    noise_floor: f64,
-) -> Result<VadResult, String> {
+/// Turns the features and the Silero speech probabilities into segments and pauses.
+pub fn segment(audio: &[f32], f: &Features, probs: &[f32]) -> Result<VadResult, String> {
+    let Features { windows, energy_db, lowband_db, flatness, silence_threshold: thr, noise_floor, .. } = f;
+    let (thr, noise_floor) = (*thr, *noise_floor);
     let total = audio.len();
     let dur = total as f64 / SR as f64;
-    let n_win = (total + WINDOW - 1) / WINDOW;
+    let n_win = f.num_windows();
     let mut planner = FftPlanner::<f32>::new();
     if probs.len() != n_win {
         return Err(format!("prob count {} != windows {}", probs.len(), n_win));
+    }
+    if total == 0 {
+        return Ok(VadResult { segments: vec![], pauses: vec![], cut_points: vec![], noise_floor, silence_threshold: thr });
     }
 
     // ── 4. Tajweed guardian: pitch autocorrelation ───────────────────────
@@ -360,7 +293,7 @@ fn detect_from_features(
     let mut pitch_ac = vec![0f32; n_win];
     let thr32 = thr as f32;
     let cand: Vec<usize> = (0..n_win)
-        .filter(|&i| energy_db[i] > thr32 && probs[i] < p.silero_threshold)
+        .filter(|&i| energy_db[i] > thr32 && probs[i] < SILERO_THRESHOLD)
         .collect();
     if !cand.is_empty() && lag_max > lag_min {
         let n2 = WINDOW * 2;
@@ -401,7 +334,7 @@ fn detect_from_features(
     }
 
     // ── 5. Frame decisions + hangover ────────────────────────────────────
-    let madd_th = p.madd_periodicity_th;
+    let madd_th = MADD_PERIODICITY_TH;
     let mut speech_frame = vec![false; n_win];
     let mut is_deep = vec![false; n_win];
     let deep_floor = (-36.0f64).min(thr - 6.0) as f32;
@@ -410,11 +343,11 @@ fn detect_from_features(
         let is_madd = energy_db[i] > thr32 && pitch_ac[i] >= madd_th;
         let is_ghunnah = energy_db[i] > thr32 && lowband_db[i] > ghunnah_e && pitch_ac[i] >= 0.35f32;
         is_deep[i] = energy_db[i] <= deep_floor;
-        speech_frame[i] = probs[i] >= p.silero_threshold || is_madd || is_ghunnah;
+        speech_frame[i] = probs[i] >= SILERO_THRESHOLD || is_madd || is_ghunnah;
     }
 
     let frame_dur = WINDOW as f64 / SR as f64;
-    let hangover_frames = ((p.hangover_s / frame_dur) as usize).max(1);
+    let hangover_frames = ((HANGOVER_S / frame_dur) as usize).max(1);
     let mut smoothed = speech_frame.clone();
     let mut sil_run = 0usize;
     for i in 0..n_win {
@@ -464,17 +397,6 @@ fn detect_from_features(
             cut_points: vec![],
             noise_floor,
             silence_threshold: thr,
-            debug: DebugArrays {
-                num_windows: n_win,
-                energy_db,
-                lowband_db,
-                flatness,
-                pitch_ac,
-                probs,
-                speech_frame,
-                smoothed,
-                raw_intervals,
-            },
         });
     }
 
@@ -484,7 +406,7 @@ fn detect_from_features(
         let (prev_s, prev_e) = *validated.last().unwrap();
         let (cur_s, cur_e) = raw_intervals[j];
         let gap = cur_s - prev_e;
-        if gap <= p.closure_max_s {
+        if gap <= CLOSURE_MAX_S {
             *validated.last_mut().unwrap() = (prev_s, cur_e);
             continue;
         }
@@ -514,32 +436,10 @@ fn detect_from_features(
     }
 
     // ── 8. Pauses + model segments ───────────────────────────────────────
-    package(&validated, &energy_db, WINDOW, dur, total, 0.15, p, thr, noise_floor, DebugArrays {
-        num_windows: n_win,
-        energy_db: energy_db.clone(),
-        lowband_db,
-        flatness,
-        pitch_ac,
-        probs,
-        speech_frame,
-        smoothed,
-        raw_intervals,
-    })
+    Ok(package(&validated, energy_db, dur, total, thr, noise_floor))
 }
 
-#[allow(clippy::too_many_arguments)]
-fn package(
-    bridged: &[(f64, f64)],
-    energy: &[f32],
-    step_samples: usize,
-    dur: f64,
-    total: usize,
-    margin_ratio: f64,
-    p: &Params,
-    thr: f64,
-    noise_floor: f64,
-    debug: DebugArrays,
-) -> Result<VadResult, String> {
+fn package(bridged: &[(f64, f64)], energy: &[f32], dur: f64, total: usize, thr: f64, noise_floor: f64) -> VadResult {
     let mut pauses: Vec<Pause> = Vec::new();
     let mut cut_points: Vec<f64> = Vec::new();
     let mut merged: Vec<(f64, f64)> = Vec::new();
@@ -551,14 +451,14 @@ fn package(
         }
         let (prev_s, prev_e) = *merged.last().unwrap();
         let gap = s - prev_e;
-        if gap >= p.min_sakt_s {
-            let p_type = if gap >= p.min_pause_s { "waqf" } else { "sakt" };
-            let s_idx = (((prev_e * SR as f64) as usize) / step_samples).max(0);
-            let e_idx = (((s * SR as f64) as usize) / step_samples).min(energy.len());
+        if gap >= MIN_SAKT_S {
+            let p_type = if gap >= MIN_PAUSE_S { "waqf" } else { "sakt" };
+            let s_idx = ((prev_e * SR as f64) as usize) / WINDOW;
+            let e_idx = (((s * SR as f64) as usize) / WINDOW).min(energy.len());
             let mut cut_point = round_dec((prev_e + s) / 2.0, 3);
             let mut min_e_val: Option<f64> = None;
             if e_idx > s_idx && !energy.is_empty() {
-                let margin_frames = ((margin_ratio * (e_idx - s_idx) as f64) as usize).max(1);
+                let margin_frames = ((VALLEY_MARGIN_RATIO * (e_idx - s_idx) as f64) as usize).max(1);
                 let scan_s = (e_idx - 1).min(s_idx + margin_frames);
                 let scan_e = (e_idx - margin_frames).max(scan_s + 1);
                 let valley = &energy[scan_s..scan_e];
@@ -570,7 +470,7 @@ fn package(
                         }
                     }
                     min_e_val = Some(valley[off] as f64);
-                    cut_point = round_dec(((scan_s + off) * step_samples) as f64 / SR as f64, 3);
+                    cut_point = round_dec(((scan_s + off) * WINDOW) as f64 / SR as f64, 3);
                 }
             }
             let interval = Pause {
@@ -584,7 +484,7 @@ fn package(
             cut_points.push(round_dec(cut_point, 3));
             pauses.push(interval);
         }
-        if gap < p.min_pause_s {
+        if gap < MIN_PAUSE_S {
             *merged.last_mut().unwrap() = (prev_s, e);
         } else {
             merged.push((s, e));
@@ -598,8 +498,8 @@ fn package(
         let (rs, re) = merged[i];
         let gb = if i > 0 { rs - merged[i - 1].1 } else { 10.0 };
         let ga = if i < n_merged - 1 { merged[i + 1].0 - re } else { 10.0 };
-        let ps = 0.0f64.max(rs - p.max_pad_s.min(0.0f64.max(gb / 2.0)));
-        let pe = dur.min(re + p.max_pad_s.min(0.0f64.max(ga / 2.0)));
+        let ps = 0.0f64.max(rs - MAX_PAD_S.min(0.0f64.max(gb / 2.0)));
+        let pe = dur.min(re + MAX_PAD_S.min(0.0f64.max(ga / 2.0)));
         let s_samp = (((ps * SR as f64) / enc_samples as f64).floor() as usize) * enc_samples;
         let e_samp = total.min(
             (((pe * SR as f64) / enc_samples as f64).ceil() as usize) * enc_samples,
@@ -615,12 +515,5 @@ fn package(
         });
     }
 
-    Ok(VadResult {
-        segments,
-        pauses,
-        cut_points,
-        noise_floor,
-        silence_threshold: thr,
-        debug,
-    })
+    VadResult { segments, pauses, cut_points, noise_floor, silence_threshold: thr }
 }

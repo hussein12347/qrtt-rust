@@ -80,49 +80,14 @@ pub fn match_segments(
     det: &SurahDetector,
     ref1: &SurahReferenceData,
     cfg: &MatchConfig,
-    target_surah: Option<i32>,
-    start_ayah: Option<i32>,
-) -> (Vec<Value>, Vec<Value>) {
-    let empty_tok2id: HashMap<String, i32> = HashMap::new();
-    match_segments_full(
-        aligned,
-        audio,
-        held_starts,
-        held_ends,
-        verses,
-        det,
-        ref1,
-        cfg,
-        target_surah,
-        start_ayah,
-        &[],
-        0,
-        &empty_tok2id,
-        crate::config::BLANK_ID as i32,
-        6.375,
-    )
-}
-
-#[allow(clippy::too_many_arguments)]
-pub fn match_segments_full(
-    aligned: &[Tok],
-    audio: &[f32],
-    held_starts: &HeldMap,
-    held_ends: &HeldMap,
-    verses: &serde_json::Map<String, Value>,
-    det: &SurahDetector,
-    ref1: &SurahReferenceData,
-    cfg: &MatchConfig,
-    target_surah: Option<i32>,
-    start_ayah: Option<i32>,
     logprobs: &[f32],
     vocab: usize,
     token2id: &HashMap<String, i32>,
     blank_id: i32,
     lookahead_frames: f64,
-) -> (Vec<Value>, Vec<Value>) {
+) -> Vec<Value> {
     if aligned.is_empty() || verses.is_empty() {
-        return (Vec::new(), Vec::new());
+        return Vec::new();
     }
     let dtoks: Vec<DetTok> = aligned
         .iter()
@@ -133,43 +98,16 @@ pub fn match_segments_full(
         })
         .collect();
 
-    let mut sections: Vec<SurahDetectionResult> = match target_surah {
-        Some(ts) => vec![SurahDetectionResult {
-            surah: ts,
-            start_ayah: start_ayah.unwrap_or(1),
-            end_ayah: None,
-            start_time: 0.0,
-            end_time: 0.0,
-            confidence: 1.0,
-            token_start_idx: 0,
-            token_end_idx: aligned.len() as i32,
-        }],
-        None => det.detect_multi_surah(&dtoks, 24, 16),
-    };
+    let mut sections = det.detect_multi_surah(&dtoks, 24, 16);
     if sections.is_empty() {
         sections.push(SurahDetectionResult {
             surah: 1,
             start_ayah: 1,
             end_ayah: None,
-            start_time: 0.0,
-            end_time: 0.0,
-            confidence: 0.0,
             token_start_idx: 0,
             token_end_idx: aligned.len() as i32,
         });
     }
-
-    let sections_doc: Vec<Value> = sections
-        .iter()
-        .map(|r| {
-            json!({
-                "surah": r.surah, "start_ayah": r.start_ayah, "end_ayah": r.end_ayah,
-                "start_time": r.start_time, "end_time": r.end_time,
-                "confidence": r.confidence,
-                "token_start_idx": r.token_start_idx, "token_end_idx": r.token_end_idx,
-            })
-        })
-        .collect();
 
     if sections.len() == 1 {
         let sec = &sections[0];
@@ -201,7 +139,7 @@ pub fn match_segments_full(
             blank_id,
             lookahead_frames,
         );
-        return (segs, sections_doc);
+        return segs;
     }
 
     let mut all: Vec<Value> = Vec::new();
@@ -247,5 +185,5 @@ pub fn match_segments_full(
         blank_id,
         lookahead_frames,
     );
-    (all, sections_doc)
+    all
 }

@@ -3,14 +3,15 @@
 use super::phonetics::sub_cost;
 
 pub struct ViterbiOut {
-    pub best_j: i32,
-    pub best_score: f64,
     pub char_word_map: Vec<i32>,
     pub char_j_map: Vec<i32>,
 }
 
 const INF: f64 = 1e9;
 
+/// The wrap costs use fused multiply-adds because numba compiles the Python kernel that way
+/// (`fastmath=True`). The rounding decides between equally good paths, so a separate multiply
+/// and add would sometimes give a repeated word different phonemes than Python does.
 #[allow(clippy::too_many_arguments)]
 pub fn global_viterbi(
     p_codes: &[i32],
@@ -76,7 +77,7 @@ pub fn global_viterbi(
             let ju = j as usize;
             if word_ends_mask[ju] && dp_curr[ju] < INF {
                 let w_end = r_phone_to_word[ju - 1] as f64;
-                let c = dp_curr[ju] + wrap_span_weight * w_end;
+                let c = wrap_span_weight.mul_add(w_end, dp_curr[ju]);
                 if c < current_min_c {
                     current_min_c = c;
                     current_best_j = ju as i32;
@@ -97,8 +98,7 @@ pub fn global_viterbi(
                     } else {
                         r_phone_to_word[n - 1] + 1
                     };
-                    let new_cost =
-                        c_after + wrap_penalty - (wrap_span_weight * w_start as f64);
+                    let new_cost = (-wrap_span_weight).mul_add(w_start as f64, c_after + wrap_penalty);
                     if new_cost < dp_curr[j_start] {
                         dp_curr[j_start] = new_cost;
                         backtrack_op[i * (n + 1) + j_start] = 4;
@@ -171,8 +171,6 @@ pub fn global_viterbi(
     }
 
     ViterbiOut {
-        best_j,
-        best_score,
         char_word_map,
         char_j_map,
     }

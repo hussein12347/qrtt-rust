@@ -7,10 +7,47 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use serde_json::{json, Map, Value};
 
 use crate::matching::phonetics::{detect_cross_word_sakin_merge, sub_cost};
-use crate::minimal_export::{is_standalone_small_letter, is_unicode_lo};
 use crate::np::round_dec;
 use crate::quran_phonetizer::{chunck_phonemes, quran_phonetizer, MappingPos};
 use crate::quran_phonetizer_rules::RESIDUALS;
+
+pub fn is_standalone_small_letter(ch: char) -> bool {
+    matches!(
+        ch,
+        '\u{0670}' // ٰ  Superscript Alef (Dagger Alef)
+            | '\u{06E5}' // ۥ  Small Waw
+            | '\u{06E6}' // ۦ  Small Yeh
+            | '\u{06E7}' // ۧ  Small High Yeh
+            | '\u{06E8}' // ۨ  Small High Noon
+            | '\u{0654}' // ٔ  Hamza Above (on tatweel)
+    )
+}
+
+/// True for Unicode category `Lo` (Other_Letter) covering Arabic/Quranic scripts.
+pub fn is_unicode_lo(ch: char) -> bool {
+    let cp = ch as u32;
+    matches!(
+        cp,
+        0x0620..=0x063F
+            | 0x0641..=0x064A
+            | 0x066E..=0x066F
+            | 0x0671..=0x06D3
+            | 0x06D5
+            | 0x06EE..=0x06EF
+            | 0x06FA..=0x06FC
+            | 0x06FF
+            | 0x0750..=0x077F
+            | 0x08A0..=0x08B4
+            | 0x08B6..=0x08BD
+            | 0xFB50..=0xFBB1
+            | 0xFBD3..=0xFD3D
+            | 0xFD50..=0xFD8F
+            | 0xFD92..=0xFDC7
+            | 0xFDF0..=0xFDFB
+            | 0xFE70..=0xFE74
+            | 0xFE76..=0xFEFC
+    )
+}
 
 const DAGGER_ALEF: char = '\u{0670}';
 const FATHATAN: char = '\u{064B}';

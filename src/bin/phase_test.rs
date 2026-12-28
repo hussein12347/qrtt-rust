@@ -1,28 +1,15 @@
-//! Standalone phase-by-phase verification harness.
+//! Runs one phase on saved inputs, for tests/parity.
 //! Tests each of the 7 pipeline phases in isolation against Python's exact inputs/outputs.
 
 use std::collections::HashMap;
 use std::fs;
 use serde_json::{json, Value};
 
-use qrtt_vad::aligner::ctc_aligner;
-use qrtt_vad::audio;
-use qrtt_vad::config;
-use qrtt_vad::dephonemizer;
-use qrtt_vad::matching;
-use qrtt_vad::minimal_export;
-use qrtt_vad::models;
-use qrtt_vad::np;
-use qrtt_vad::pipeline;
-use qrtt_vad::quran_phonetizer;
-use qrtt_vad::transcriber;
-use qrtt_vad::vad;
+use qrtt_vad::config::{self, Assembly, GlobalPhoneme};
+use qrtt_vad::{audio, dephonemizer, export, minimal_export, np, pipeline, quran_phonetizer, transcriber, vad};
 
 fn read_f32_bin(path: &str) -> Vec<f32> {
-    let raw = fs::read(path).expect("read f32 bin");
-    raw.chunks_exact(4)
-        .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
-        .collect()
+    audio::pcm_from_le_bytes(&fs::read(path).expect("read f32 bin"))
 }
 
 fn write_f32_bin(path: &str, data: &[f32]) {
@@ -43,20 +30,25 @@ fn write_json(path: &str, v: &Value) {
 }
 
 fn load_token2id(path: &str) -> HashMap<String, i32> {
-    let mut m = HashMap::new();
-    let txt = fs::read_to_string(path).expect("tokens.txt");
-    for line in txt.lines() {
-        let line = line.trim_end_matches(&['\r', '\n'][..]);
-        if line.is_empty() {
-            continue;
-        }
-        if let Some((tok, idx)) = line.rsplit_once(' ') {
-            if let Ok(i) = idx.trim().parse::<i32>() {
-                m.insert(tok.to_string(), i);
-            }
-        }
-    }
-    m
+    transcriber::token_to_id(&transcriber::parse_tokens_str(&fs::read_to_string(path).expect("tokens.txt")))
+}
+
+fn load_verses(data_dir: &str) -> serde_json::Map<String, Value> {
+    pipeline::Reference::load(data_dir).expect("reference data").verses
+}
+
+fn phoneme_json(phonemes: &[GlobalPhoneme]) -> Vec<Value> {
+    phonemes
+        .iter()
+        .map(|p| {
+            json!({
+                "phoneme": p.phoneme, "start": p.start, "end": p.end,
+                "confidence": p.confidence, "start_frame": p.start_frame,
+                "end_frame": p.end_frame, "peak_frame": p.peak_frame,
+                "peak_timestamp": p.peak_timestamp, "is_recovered": p.is_recovered,
+            })
+        })
+        .collect()
 }
 
 fn main() {
@@ -75,7 +67,7 @@ fn main() {
         }
         "phase1" => {
             // phase1 <audio_path> <out_pcm.f32>
-            let pcm = audio::load_audio_file(&args[2], true).expect("phase1 decode");
+            let pcm = audio::load_audio_file(&args[2]).expect("phase1 decode");
             write_f32_bin(&args[3], &pcm);
             println!("phase1 ok: {} samples", pcm.len());
         }
@@ -84,7 +76,9 @@ fn main() {
             let pcm = read_f32_bin(&args[2]);
             let env = pipeline::ort_env().expect("ort env");
             let mut sess = vad::Silero::new(&args[3], 1, env).expect("silero");
-            let res = vad::detect(&pcm, &vad::Params::default(), &mut sess).expect("vad");
+            let f = vad::features(&pcm);
+            let probs = vad::speech_probs(&f, &mut sess).expect("silero run");
+            let res = vad::segment(&pcm, &f, &probs).expect("vad");
             let segs: Vec<Value> = res
                 .segments
                 .iter()
@@ -146,46 +140,16 @@ fn main() {
                 })
                 .collect();
             let fb = transcriber::compute(&pcm);
-            let total_fb = fb.len() / transcriber::NUM_BINS;
             let env = pipeline::ort_env().expect("ort env");
             let mut c = transcriber::Ctc::new(&args[4], &args[5], 1, env).expect("ctc");
-            let mut all_results = Vec::new();
-            for seg in &segments {
-                let s_fb = (seg.padded_start * 100.0).round_ties_even().max(0.0) as usize;
-                let e_fb = ((seg.padded_end * 100.0).round_ties_even().max(0.0) as usize).min(total_fb);
-                let feats = if e_fb > s_fb {
-                    fb[s_fb * transcriber::NUM_BINS..e_fb * transcriber::NUM_BINS].to_vec()
-                } else {
-                    vec![]
-                };
-                all_results.push(c.transcribe(&feats, true).expect("transcribe seg"));
-            }
+            let all_results: Vec<_> = segments
+                .iter()
+                .map(|seg| c.transcribe(pipeline::segment_features(&fb, seg)).expect("transcribe seg"))
+                .collect();
             let mut asm = config::assemble(dur, &segments, &all_results);
-            let pre_rec: Vec<Value> = asm
-                .phonemes
-                .iter()
-                .map(|p| {
-                    json!({
-                        "phoneme": p.phoneme, "start": p.start, "end": p.end,
-                        "confidence": p.confidence, "start_frame": p.start_frame,
-                        "end_frame": p.end_frame, "peak_frame": p.peak_frame,
-                        "peak_timestamp": p.peak_timestamp, "is_recovered": p.is_recovered,
-                    })
-                })
-                .collect();
-            let rec = transcriber::recover(&pcm, dur, &mut asm.phonemes, &mut asm.logprobs, asm.vocab, &mut c);
-            let post_rec: Vec<Value> = asm
-                .phonemes
-                .iter()
-                .map(|p| {
-                    json!({
-                        "phoneme": p.phoneme, "start": p.start, "end": p.end,
-                        "confidence": p.confidence, "start_frame": p.start_frame,
-                        "end_frame": p.end_frame, "peak_frame": p.peak_frame,
-                        "peak_timestamp": p.peak_timestamp, "is_recovered": p.is_recovered,
-                    })
-                })
-                .collect();
+            let pre_rec = phoneme_json(&asm.phonemes);
+            let rec = pipeline::recover(&pcm, dur, &mut asm, &mut c).expect("recovery");
+            let post_rec = phoneme_json(&asm.phonemes);
             write_f32_bin(&args[7], &asm.logprobs);
             write_json(
                 &args[6],
@@ -197,7 +161,6 @@ fn main() {
                     "recovery_events_count": rec.events.len(),
                     "recovered_phonemes_count": rec.recovered_phonemes,
                     "scanned_gaps_count": rec.scanned_gaps,
-                    "speech_holes_detected": rec.holes,
                 }),
             );
             println!("phase3 ok: {} raw, {} post-rec", pre_rec.len(), post_rec.len());
@@ -206,49 +169,44 @@ fn main() {
             // phase4 <pcm.f32> <pauses.json> <phonemes.json> <lp.f32> <vocab> <total_frames> <tokens> <out.json>
             let pcm = read_f32_bin(&args[2]);
             let dur = pcm.len() as f64 / vad::SR as f64;
-            let pauses_j = read_json(&args[3]);
-            let pauses: Vec<(f64, f64)> = pauses_j
+            let pauses: Vec<vad::Pause> = read_json(&args[3])
                 .as_array()
                 .unwrap()
                 .iter()
-                .map(|p| (p["start"].as_f64().unwrap(), p["end"].as_f64().unwrap()))
+                .map(|p| vad::Pause {
+                    start: p["start"].as_f64().unwrap(),
+                    end: p["end"].as_f64().unwrap(),
+                    duration: 0.0,
+                    pause_type: String::new(),
+                    min_energy_db: None,
+                    cut_point: None,
+                })
                 .collect();
-            let ph_j = read_json(&args[4]);
-            let phs = ph_j.as_array().unwrap();
-            let lp = read_f32_bin(&args[5]);
-            let vocab: usize = args[6].parse().unwrap();
-            let total_frames: usize = args[7].parse().unwrap();
-            let map = load_token2id(&args[8]);
-            let b_id: i32 = config::BLANK_ID as i32;
-            let names: Vec<String> = phs.iter().map(|p| p["phoneme"].as_str().unwrap().to_string()).collect();
-            let token_ids: Vec<i32> = names.iter().map(|n| *map.get(n).unwrap_or(&b_id)).collect();
-            let peaks: Vec<i32> = phs.iter().map(|p| p["peak_frame"].as_i64().unwrap_or(-1) as i32).collect();
-            let core = ctc_aligner::align_core(&lp, vocab, total_frames, &token_ids, b_id, 4.0, &peaks);
-            let mut pl = ctc_aligner::run_pipeline(
-                &core.raw_starts,
-                &core.raw_ends,
-                &core.peak_frames,
-                &core.peak_conf,
-                &names,
-                &pcm,
-                &pauses,
-                total_frames,
-                &lp,
-                vocab,
-                &token_ids,
-                &map,
-                b_id,
-                6.375,
-                0.04,
-                dur,
-            );
-            for (k, t) in pl.tokens.iter_mut().enumerate() {
-                t["raw_start"] = json!(np::round_dec(phs[k]["start"].as_f64().unwrap(), 3));
-                t["raw_end"] = json!(np::round_dec(phs[k]["end"].as_f64().unwrap(), 3));
-                t["is_recovered"] = json!(phs[k]["is_recovered"].as_bool().unwrap_or(false));
-            }
-            write_json(&args[9], &Value::Array(pl.tokens.clone()));
-            println!("phase4 ok: {} aligned", pl.tokens.len());
+            let phonemes: Vec<GlobalPhoneme> = read_json(&args[4])
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|p| GlobalPhoneme {
+                    phoneme: p["phoneme"].as_str().unwrap().to_string(),
+                    start: p["start"].as_f64().unwrap(),
+                    end: p["end"].as_f64().unwrap(),
+                    start_frame: 0,
+                    end_frame: 0,
+                    peak_frame: p["peak_frame"].as_u64().unwrap_or(0) as usize,
+                    peak_timestamp: 0.0,
+                    confidence: 0.0,
+                    is_recovered: p["is_recovered"].as_bool().unwrap_or(false),
+                })
+                .collect();
+            let asm = Assembly {
+                logprobs: read_f32_bin(&args[5]),
+                vocab: args[6].parse().unwrap(),
+                total_frames: args[7].parse().unwrap(),
+                phonemes,
+            };
+            let tokens = pipeline::align(&asm, &load_token2id(&args[8]), &pcm, &pauses, dur, pipeline::DEFAULT_BLANK_PENALTY);
+            println!("phase4 ok: {} aligned", tokens.len());
+            write_json(&args[9], &Value::Array(tokens));
         }
         "phase5" => {
             // phase5 <pcm.f32> <aligned.json> <lp.f32> <vocab> <data_dir> <tokens> <out.json>
@@ -256,58 +214,11 @@ fn main() {
             let aligned_j = read_json(&args[3]);
             let lp = read_f32_bin(&args[4]);
             let vocab: usize = args[5].parse().unwrap();
-            let data_dir = &args[6];
+            let reference = pipeline::Reference::load(&args[6]).expect("reference data");
             let map = load_token2id(&args[7]);
-            let mut held_starts = matching::matcher::HeldMap::new();
-            let mut held_ends = matching::matcher::HeldMap::new();
-            let mut mtoks = Vec::new();
-            for t in aligned_j.as_array().unwrap() {
-                let pf = t["peak_frame"].as_i64();
-                let ph = t["phoneme"].as_str().unwrap().to_string();
-                if let Some(b) = t["baseline_start"].as_f64() {
-                    held_starts.insert((pf, ph.clone()), b);
-                }
-                if let Some(b) = t["baseline_end"].as_f64() {
-                    held_ends.insert((pf, ph.clone()), b);
-                }
-                mtoks.push(matching::matcher::Tok {
-                    phoneme: ph,
-                    start: t["start"].as_f64().unwrap(),
-                    end: t["end"].as_f64().unwrap(),
-                    confidence: t["confidence"].as_f64().unwrap(),
-                    peak_frame: pf,
-                    peak_timestamp: t["peak_timestamp"].as_f64(),
-                    raw_start: t["raw_start"].as_f64(),
-                    raw_end: t["raw_end"].as_f64(),
-                    is_recovered: t["is_recovered"].as_bool().unwrap_or(false),
-                });
-            }
-            let verses = matching::reference::load_verses(&format!("{data_dir}/ordered_quran_phonemes.json"));
-            let mut ps = matching::detector::PhoneticSearch::new();
-            ps.load(&format!("{data_dir}/ref_norm_ph.txt"), &format!("{data_dir}/ph_index.npy"))
-                .expect("phonetic index");
-            let det = matching::detector::SurahDetector::new(ps);
-            let ref1 = matching::reference::SurahReferenceData::new(1, &verses);
-            let mcfg = matching::matcher::MatchConfig::default();
-            let (segs, _sections) = matching::pipeline::match_segments_full(
-                &mtoks,
-                &pcm,
-                &held_starts,
-                &held_ends,
-                &verses,
-                &det,
-                &ref1,
-                &mcfg,
-                None,
-                None,
-                &lp,
-                vocab,
-                &map,
-                config::BLANK_ID as i32,
-                6.375,
-            );
-            write_json(&args[8], &Value::Array(segs.clone()));
+            let segs = pipeline::match_words(aligned_j.as_array().unwrap(), &pcm, &lp, vocab, &map, &reference);
             println!("phase5 ok: {} segs", segs.len());
+            write_json(&args[8], &Value::Array(segs));
         }
         "phase6" => {
             // phase6 <segments.json> <data_dir> <out_dir>
@@ -315,8 +226,8 @@ fn main() {
             let segs = segs_j.as_array().unwrap().clone();
             let data_dir = &args[3];
             let out_dir = &args[4];
-            let verses = matching::reference::load_verses(&format!("{data_dir}/ordered_quran_phonemes.json"));
-            let out_doc = models::output_dict(&segs);
+            let verses = load_verses(data_dir);
+            let out_doc = export::output_dict(&segs);
             let min_doc = minimal_export::encode_minimal_timings(&out_doc, &verses).expect("minimal export");
             fs::create_dir_all(out_dir).expect("mkdir");
             write_json(&format!("{out_dir}/output.json"), &out_doc);
@@ -331,7 +242,7 @@ fn main() {
             // phase7 <segments.json> <data_dir> <out.json>
             let mut segs = read_json(&args[2]).as_array().unwrap().clone();
             let data_dir = &args[3];
-            let verses = matching::reference::load_verses(&format!("{data_dir}/ordered_quran_phonemes.json"));
+            let verses = load_verses(data_dir);
             dephonemizer::populate_letter_timings(&mut segs, &verses);
             write_json(&args[4], &Value::Array(segs.clone()));
             println!("phase7 ok: {} segs", segs.len());

@@ -1,7 +1,15 @@
+import type * as Ort from 'onnxruntime-web';
+
+type OrtModule = Pick<typeof Ort, 'InferenceSession' | 'Tensor'>;
+
 export interface QrttWord {
   word: string;
+  /** `surah:ayah:word`. */
+  location: string;
+  /** Seconds. */
   start: number;
   end: number;
+  score: number;
   [key: string]: unknown;
 }
 
@@ -9,8 +17,7 @@ export interface QrttSegment {
   segment: number;
   start: number;
   end: number;
-  transcribed_text: string;
-  words?: QrttWord[];
+  words: QrttWord[];
   [key: string]: unknown;
 }
 
@@ -29,41 +36,51 @@ export interface QrttSurah {
   [key: string]: unknown;
 }
 
-export interface QrttArtifacts {
-  'output.json': { total_surahs: number; surahs: QrttSurah[]; [key: string]: unknown };
-  'ctc_aligned_phonemes.json': Record<string, unknown>;
-  'raw_transcription.json': Record<string, unknown>;
-  'recovered_speech.json': Record<string, unknown>;
-  'qurancaption_segments.json': Record<string, unknown>;
+export interface QrttResult {
+  total_surahs: number;
+  surahs: QrttSurah[];
+  /** Everything recited, in time order. */
+  segments: Record<string, unknown>[];
 }
 
-export interface QrttResponse {
-  ok: true;
-  artifacts: QrttArtifacts;
-}
-
-export interface QrttClientOptions {
-  baseUrl?: string;
+export interface AlignOptions {
+  /** A qiraa or rawi name, for example `hafs`, `warsh`, `qaloon`. Default `hafs`. */
   qiraat?: string;
+  /** Default 4. */
   blankPenalty?: number;
+  onProgress?(progress: { stage: 'vad' | 'transcribing' | 'aligning'; percent: number }): void;
+  signal?: AbortSignal;
 }
 
-export declare class QrttError extends Error {
-  status?: number;
-  constructor(message: string, status?: number);
+export declare class QrttError extends Error {}
+
+export declare class QrttEngine {
+  /** Fetches the engine, the models and the reference data. `assets` is the URL of the data folder. */
+  static load(options: {
+    ort: OrtModule;
+    assets: string;
+    wasm?: string | URL;
+    fetch?: typeof fetch;
+  }): Promise<QrttEngine>;
+
+  /** Starts the engine from bytes and ONNX sessions you already have. */
+  static create(options: {
+    ort: Pick<OrtModule, 'Tensor'>;
+    wasm: BufferSource;
+    vad: Ort.InferenceSession;
+    ctc: Ort.InferenceSession;
+    verses: Uint8Array;
+    refNorm: Uint8Array;
+    phIndex: Uint8Array;
+    tokens: Uint8Array;
+    surahInfo: Uint8Array;
+    /** Returns `mappings/<name>.json`. Needed for any qiraa other than Hafs. */
+    loadMapping?(name: string): Promise<Uint8Array>;
+  }): Promise<QrttEngine>;
+
+  /** Aligns 16 kHz mono samples. One recording at a time per engine. */
+  align(pcm: Float32Array, options?: AlignOptions): Promise<QrttResult>;
 }
 
-export declare class QrttClient {
-  constructor(options?: QrttClientOptions);
-  baseUrl: string;
-  qiraat: string;
-  blankPenalty: number;
-  health(): Promise<boolean>;
-  transcribeFile(
-    audio: Blob | File | ArrayBuffer | Uint8Array | string,
-    options?: { qiraat?: string; blankPenalty?: number }
-  ): Promise<QrttResponse>;
-  transcribePcm(samples: Float32Array | number[], options?: { qiraat?: string }): Promise<QrttResponse>;
-}
-
-export declare function decodeToPcm16k(arrayBuffer: ArrayBuffer): Promise<Float32Array>;
+/** Decodes any audio file the browser can play into 16 kHz mono samples. */
+export declare function decodeToPcm16k(file: ArrayBuffer): Promise<Float32Array>;

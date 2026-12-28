@@ -1,7 +1,7 @@
 {
   "name": "qrtt-web",
-  "version": "0.1.0",
-  "description": "Client for the Quran Recite2Text Rust engine: word-level timings for a recitation, computed by the native engine on the same machine.",
+  "version": "0.2.0",
+  "description": "Word-level timings for Quran recitations in the browser: the Rust engine as WebAssembly, with its models on onnxruntime-web.",
   "type": "module",
   "main": "index.js",
   "types": "index.d.ts",
@@ -9,10 +9,29 @@
     ".": {
       "types": "./index.d.ts",
       "import": "./index.js"
-    }
+    },
+    "./qrtt_vad.wasm": "./qrtt_vad.wasm"
   },
-  "files": ["index.js", "index.d.ts", "README.md", "example/"],
-  "keywords": ["quran", "recitation", "timing", "tajweed", "ctc"],
-  "license": "MIT",
-  "engines": { "node": ">=18" }
+  "files": [
+    "index.js",
+    "index.d.ts",
+    "qrtt_vad.wasm",
+    "README.md",
+    "example/"
+  ],
+  "keywords": [
+    "quran",
+    "recitation",
+    "timing",
+    "tajweed",
+    "ctc",
+    "wasm"
+  ],
+  "license": "SEE LICENSE IN README.md",
+  "peerDependencies": {
+    "onnxruntime-web": ">=1.23.0"
+  },
+  "engines": {
+    "node": ">=20"
+  }
 }

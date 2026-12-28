@@ -1,166 +1,93 @@
-//! Pipeline orchestration, ported from src/__init__.py.
+//! Pipeline orchestration (mirrors src/__init__.py).
 //!
-//! Audio -> VAD -> fbank -> streaming CTC -> timeline assembly -> speech recovery
-//! -> CTC alignment -> word matching -> qiraat mapping -> artifact export.
+//! audio -> VAD -> fbank -> streaming CTC -> timeline -> speech recovery -> CTC alignment
+//! -> word matching -> qiraat mapping -> letter timings -> JSON artifacts.
+//!
+//! The stage functions at the top are shared by every front end (CLI, C ABI, wasm and the
+//! phase tester). `Engine` adds the native ONNX Runtime sessions on top of them.
+
+use std::collections::HashMap;
+
+use serde_json::{json, Map, Value};
 
 use crate::aligner::ctc_aligner;
-#[cfg(not(target_arch = "wasm32"))]
-use crate::audio;
-#[cfg(target_arch = "wasm32")]
-use crate::audio_wasm as audio;
-use crate::config;
-use crate::dephonemizer;
+use crate::config::{Assembly, BLANK_ID, FRAME_STEP, LOOKAHEAD_FRAMES};
 use crate::matching;
-use crate::models;
+use crate::matching::detector::{PhoneticSearch, SurahDetector};
+use crate::matching::matcher::{HeldMap, MatchConfig, Tok};
+use crate::matching::reference::{load_verses_from_str, SurahReferenceData};
 use crate::np;
-use crate::transcriber;
-use crate::vad;
+use crate::transcriber::NUM_BINS;
+use crate::vad::{Pause, Segment};
 
-pub struct Config {
-    pub audio_path: String,
-    pub pcm_in: String,
-    pub data_dir: String,
-    pub export_dir: String,
-    pub model: String,
-    pub zip_model: String,
-    pub tokens_path: String,
-    pub decoder: String,
-    pub blank_penalty: f32,
-    pub qiraat: String,
-    pub progress: bool,
-    pub enable_letters: bool,
+pub const DEFAULT_BLANK_PENALTY: f32 = 4.0;
+
+/// The Quran text and phoneme index the matcher works against.
+pub struct Reference {
+    pub verses: Map<String, Value>,
+    detector: SurahDetector,
+    al_fatihah: SurahReferenceData,
 }
 
-fn emit_progress(v: serde_json::Value) {
-    println!("{v}");
-}
-
-/// The ORT environment is process-wide and can only be created once, so embedders
-/// that call the pipeline more than once (the worker, the C API) reuse this one.
-pub fn ort_env() -> Result<&'static ort::environment::Environment, String> {
-    static ENV: std::sync::OnceLock<ort::environment::Environment> = std::sync::OnceLock::new();
-    if let Some(e) = ENV.get() {
-        return Ok(e);
-    }
-    let e = ort::environment::init().build().map_err(|x| format!("ort env: {x}"))?;
-    Ok(ENV.get_or_init(|| e))
-}
-
-/// Reads the input audio (a file, or raw f32 PCM when `pcm_in` is set).
-pub fn load_audio(cfg: &Config) -> Result<Vec<f32>, String> {
-    let p = vad::Params::default();
-    if !cfg.pcm_in.is_empty() {
-        let raw = std::fs::read(&cfg.pcm_in).map_err(|e| format!("pcm-in: {e}"))?;
-        Ok(raw
-            .chunks_exact(4)
-            .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
-            .collect::<Vec<f32>>())
-    } else {
-        audio::load_audio_file_with(&cfg.audio_path, p.clip_audio_peaks, &cfg.decoder)
-            .map_err(|e| format!("audio error: {e}"))
-    }
-}
-
-/// Runs the pipeline on one audio file and writes the JSON artifacts to `export_dir`.
-pub fn run(cfg: &Config) -> Result<(), String> {
-    let audio = load_audio(cfg)?;
-    let arts = run_audio(&audio, cfg)?;
-    let files = models::write_all(&cfg.export_dir, &arts)?;
-    println!("export -> {} ({} artifacts)", cfg.export_dir, files.len());
-    Ok(())
-}
-
-/// Runs the pipeline on 16 kHz mono f32 samples and returns the artifacts in memory,
-/// as `(file name, document)` pairs. This is the entry point embedders use.
-pub fn run_audio(audio: &[f32], cfg: &Config) -> Result<Vec<(String, serde_json::Value)>, String> {
-    let p = vad::Params::default();
-
-    let dur = audio.len() as f64 / vad::SR as f64;
-
-    let threads = std::thread::available_parallelism()
-        .map(|n| n.get())
-        .unwrap_or(1)
-        .min(4);
-    let env = ort_env()?;
-    let mut sess = vad::Silero::new(&cfg.model, threads, env).map_err(|e| format!("model error: {e}"))?;
-    let t_vad = std::time::Instant::now();
-    let res = vad::detect(audio, &p, &mut sess).map_err(|e| format!("vad error: {e}"))?;
-    if cfg.progress {
-        emit_progress(serde_json::json!({"stage": "vad", "elapsed": np::round_dec(t_vad.elapsed().as_secs_f64(), 2)}));
+impl Reference {
+    pub fn new(verses_json: &str, ref_norm: &str, ph_index_npy: &[u8]) -> Result<Self, String> {
+        let verses = load_verses_from_str(verses_json)?;
+        let mut search = PhoneticSearch::new();
+        search
+            .load_from_bytes(ref_norm, ph_index_npy)
+            .map_err(|e| format!("phonetic index: {e}"))?;
+        let al_fatihah = SurahReferenceData::new(1, &verses);
+        Ok(Self { verses, detector: SurahDetector::new(search), al_fatihah })
     }
 
-    // fbank and streaming transcription, one pass per VAD segment.
-    let fb = transcriber::compute(audio);
-    let total_fb = fb.len() / transcriber::NUM_BINS;
-    let ctc_threads = std::env::var("ONNX_NUM_THREADS")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(2);
-    let mut c = transcriber::Ctc::new(&cfg.zip_model, &cfg.tokens_path, ctc_threads, env)
-        .map_err(|e| format!("ctc model: {e}"))?;
-    let mut all_results: Vec<transcriber::SegResult> = Vec::new();
-    let asr_start = std::time::Instant::now();
-    let mut last_prog = asr_start;
-    let n_segs_all = res.segments.len().max(1);
-    for (seg_i, seg) in res.segments.iter().enumerate() {
-        let s_fb = (seg.padded_start * 100.0).round_ties_even().max(0.0) as usize;
-        let e_fb = ((seg.padded_end * 100.0).round_ties_even().max(0.0) as usize).min(total_fb);
-        let feats = if e_fb > s_fb {
-            fb[s_fb * transcriber::NUM_BINS..e_fb * transcriber::NUM_BINS].to_vec()
-        } else {
-            vec![]
+    pub fn load(data_dir: &str) -> Result<Self, String> {
+        let read = |name: &str| {
+            let path = format!("{data_dir}/{name}");
+            std::fs::read(&path).map_err(|e| format!("{path}: {e}"))
         };
-        let r = c.transcribe(&feats, true).map_err(|e| format!("ctc: {e}"))?;
-        all_results.push(r);
-        if cfg.progress {
-            let now = std::time::Instant::now();
-            let pct = (((seg_i + 1) as f64 / n_segs_all as f64) * 100.0).min(100.0);
-            let elp = now.duration_since(asr_start).as_secs_f64().max(0.001);
-            let spd = seg.padded_end / elp;
-            if now.duration_since(last_prog).as_secs_f64() >= 0.25 || pct >= 100.0 {
-                last_prog = now;
-                emit_progress(serde_json::json!({
-                    "stage": "transcribing",
-                    "percent": np::round_dec(pct, 1),
-                    "elapsed": np::round_dec(elp, 1),
-                    "speed_x": np::round_dec(spd, 1),
-                }));
-            }
-        }
+        let text = |name: &str| String::from_utf8(read(name)?).map_err(|e| format!("{name}: {e}"));
+        Self::new(&text("ordered_quran_phonemes.json")?, &text("ref_norm_ph.txt")?, &read("ph_index.npy")?)
     }
+}
 
-    // Global timeline, then the speech-recovery pass over untranscribed gaps.
-    let mut asm = config::assemble(dur, &res.segments, &all_results);
-    let raw_phonemes = asm.phonemes.clone();
-    let t_rec = std::time::Instant::now();
-    let rec = transcriber::recover(audio, dur, &mut asm.phonemes, &mut asm.logprobs, asm.vocab, &mut c);
-    let rec_time_s = t_rec.elapsed().as_secs_f64();
+/// The fbank frames of one VAD segment.
+pub fn segment_features<'a>(fbank: &'a [f32], seg: &Segment) -> &'a [f32] {
+    let (start, end) = segment_frames(fbank, seg);
+    &fbank[start * NUM_BINS..end * NUM_BINS]
+}
 
-    // CTC alignment of the (recovered) phoneme timeline.
-    let map = c.token_to_id();
-    let b_id: i32 = config::BLANK_ID as i32;
-    let token_ids: Vec<i32> = asm
-        .phonemes
-        .iter()
-        .map(|p| *map.get(&p.phoneme).unwrap_or(&b_id))
-        .collect();
+/// Frame range of one VAD segment, `round()` being Python's (ties to even).
+pub fn segment_frames(fbank: &[f32], seg: &Segment) -> (usize, usize) {
+    let total = fbank.len() / NUM_BINS;
+    let frame = |t: f64| ((t * 100.0).round_ties_even().max(0.0) as usize).min(total);
+    let start = frame(seg.padded_start);
+    (start, frame(seg.padded_end).max(start))
+}
+
+/// CTC forced alignment of the (recovered) phoneme timeline.
+pub fn align(
+    asm: &Assembly,
+    token2id: &HashMap<String, i32>,
+    audio: &[f32],
+    pauses: &[Pause],
+    duration: f64,
+    blank_penalty: f32,
+) -> Vec<Value> {
+    let blank = BLANK_ID as i32;
+    let names: Vec<String> = asm.phonemes.iter().map(|p| p.phoneme.clone()).collect();
+    let token_ids: Vec<i32> = names.iter().map(|n| *token2id.get(n).unwrap_or(&blank)).collect();
     let peaks: Vec<i32> = asm.phonemes.iter().map(|p| p.peak_frame as i32).collect();
-    if cfg.progress {
-        emit_progress(serde_json::json!({"stage": "aligning", "percent": 0.0, "message": "Aligning word timings (CTC)..."}));
-    }
-    let t_align = std::time::Instant::now();
+    let pauses: Vec<(f64, f64)> = pauses.iter().map(|p| (p.start, p.end)).collect();
     let core = ctc_aligner::align_core(
         &asm.logprobs,
         asm.vocab,
         asm.total_frames,
         &token_ids,
-        b_id,
-        cfg.blank_penalty,
+        blank,
+        blank_penalty,
         &peaks,
     );
-    let pauses: Vec<(f64, f64)> = res.pauses.iter().map(|q| (q.start, q.end)).collect();
-    let names: Vec<String> = asm.phonemes.iter().map(|p| p.phoneme.clone()).collect();
-    let mut pl = ctc_aligner::run_pipeline(
+    let mut tokens = ctc_aligner::run_pipeline(
         &core.raw_starts,
         &core.raw_ends,
         &core.peak_frames,
@@ -172,98 +99,241 @@ pub fn run_audio(audio: &[f32], cfg: &Config) -> Result<Vec<(String, serde_json:
         &asm.logprobs,
         asm.vocab,
         &token_ids,
-        &map,
-        b_id,
-        6.375,
-        0.04,
-        dur,
+        token2id,
+        blank,
+        LOOKAHEAD_FRAMES,
+        FRAME_STEP,
+        duration,
     );
-    if cfg.progress {
-        emit_progress(serde_json::json!({"stage": "aligning", "percent": 100.0, "elapsed": np::round_dec(t_align.elapsed().as_secs_f64(), 2)}));
+    for (t, p) in tokens.iter_mut().zip(&asm.phonemes) {
+        t["raw_start"] = json!(np::round_dec(p.start, 3));
+        t["raw_end"] = json!(np::round_dec(p.end, 3));
+        t["is_recovered"] = json!(p.is_recovered);
     }
-    for (k, t) in pl.tokens.iter_mut().enumerate() {
-        if let Some(p) = asm.phonemes.get(k) {
-            t["raw_start"] = serde_json::json!(np::round_dec(p.start, 3));
-            t["raw_end"] = serde_json::json!(np::round_dec(p.end, 3));
-            t["is_recovered"] = serde_json::json!(p.is_recovered);
-        }
-    }
+    tokens
+}
 
-    // Word matching against the surah reference data, then qiraat mapping.
-    let verses = matching::reference::load_verses(&format!("{}/ordered_quran_phonemes.json", cfg.data_dir));
-    let mut held_starts = matching::matcher::HeldMap::new();
-    let mut held_ends = matching::matcher::HeldMap::new();
-    let mut mtoks: Vec<matching::matcher::Tok> = Vec::new();
-    for t in pl.tokens.iter() {
-        let pf = t["peak_frame"].as_i64();
-        let ph = t["phoneme"].as_str().unwrap_or_default().to_string();
+/// Matches the aligned phonemes against the mushaf: surah detection, ayahs, words.
+pub fn match_words(
+    tokens: &[Value],
+    audio: &[f32],
+    logprobs: &[f32],
+    vocab: usize,
+    token2id: &HashMap<String, i32>,
+    reference: &Reference,
+) -> Vec<Value> {
+    let mut held_starts = HeldMap::new();
+    let mut held_ends = HeldMap::new();
+    let mut toks: Vec<Tok> = Vec::with_capacity(tokens.len());
+    for t in tokens {
+        let peak_frame = t["peak_frame"].as_i64();
+        let phoneme = t["phoneme"].as_str().unwrap_or_default().to_string();
         if let Some(b) = t["baseline_start"].as_f64() {
-            held_starts.insert((pf, ph.clone()), b);
+            held_starts.insert((peak_frame, phoneme.clone()), b);
         }
         if let Some(b) = t["baseline_end"].as_f64() {
-            held_ends.insert((pf, ph.clone()), b);
+            held_ends.insert((peak_frame, phoneme.clone()), b);
         }
-        mtoks.push(matching::matcher::Tok {
-            phoneme: ph,
+        toks.push(Tok {
+            phoneme,
             start: t["start"].as_f64().unwrap_or(0.0),
             end: t["end"].as_f64().unwrap_or(0.0),
             confidence: t["confidence"].as_f64().unwrap_or(0.0),
-            peak_frame: pf,
+            peak_frame,
             peak_timestamp: t["peak_timestamp"].as_f64(),
             raw_start: t["raw_start"].as_f64(),
             raw_end: t["raw_end"].as_f64(),
             is_recovered: t["is_recovered"].as_bool().unwrap_or(false),
         });
     }
-    let mut ps = matching::detector::PhoneticSearch::new();
-    ps.load(
-        &format!("{}/ref_norm_ph.txt", cfg.data_dir),
-        &format!("{}/ph_index.npy", cfg.data_dir),
-    )
-    .map_err(|e| format!("phonetic index: {e}"))?;
-    let det = matching::detector::SurahDetector::new(ps);
-    let ref1 = matching::reference::SurahReferenceData::new(1, &verses);
-    let mcfg = matching::matcher::MatchConfig::default();
-    if cfg.progress {
-        emit_progress(serde_json::json!({"stage": "matching", "percent": 0.0, "message": "Matching verses"}));
-    }
-    let t_match = std::time::Instant::now();
-    let (segs, _sections) = matching::pipeline::match_segments_full(
-        &mtoks,
+    matching::pipeline::match_segments(
+        &toks,
         audio,
         &held_starts,
         &held_ends,
-        &verses,
-        &det,
-        &ref1,
-        &mcfg,
-        None,
-        None,
-        &asm.logprobs,
-        asm.vocab,
-        &map,
-        b_id,
-        6.375,
-    );
-    if cfg.progress {
-        emit_progress(serde_json::json!({"stage": "matching", "percent": 100.0, "elapsed": np::round_dec(t_match.elapsed().as_secs_f64(), 2)}));
-    }
-    let mut segs = matching::qiraat::apply(&segs, &cfg.qiraat, &cfg.data_dir)
-        .map_err(|e| format!("qiraat error: {e}"))?;
-
-    if cfg.enable_letters {
-        dephonemizer::populate_letter_timings(&mut segs, &verses);
-    }
-
-    models::build_all(
-        dur,
-        &raw_phonemes,
-        &res.pauses,
-        &rec,
-        rec_time_s,
-        &pl.tokens,
-        &segs,
-        &cfg.qiraat,
-        Some(&verses),
+        &reference.verses,
+        &reference.detector,
+        &reference.al_fatihah,
+        &MatchConfig::default(),
+        logprobs,
+        vocab,
+        token2id,
+        BLANK_ID as i32,
+        LOOKAHEAD_FRAMES,
     )
+}
+
+#[cfg(feature = "native")]
+pub use native::*;
+
+#[cfg(feature = "native")]
+mod native {
+    use super::*;
+    use crate::{config, dephonemizer, export, transcriber, vad};
+    use std::time::Instant;
+
+    #[derive(Clone)]
+    pub struct Config {
+        pub data_dir: String,
+        pub vad_model: String,
+        pub ctc_model: String,
+        pub tokens: String,
+        pub blank_penalty: f32,
+        pub qiraat: String,
+        pub letters: bool,
+        /// ONNX Runtime threads for the CTC model.
+        pub threads: usize,
+    }
+
+    impl Config {
+        /// The standard layout: everything under one data folder.
+        pub fn new(data_dir: &str) -> Self {
+            Self {
+                data_dir: data_dir.to_string(),
+                vad_model: format!("{data_dir}/onnx/silero_vad_half.onnx"),
+                ctc_model: format!("{data_dir}/onnx/zipformer_p_arabic_v3.int8.onnx"),
+                tokens: format!("{data_dir}/onnx/tokens.txt"),
+                blank_penalty: DEFAULT_BLANK_PENALTY,
+                qiraat: String::from("hafs"),
+                letters: true,
+                threads: 2,
+            }
+        }
+
+        /// Changes one setting by name, as the CLI flags and `qrtt_engine_set` do.
+        pub fn set(&mut self, key: &str, value: &str) -> Result<(), String> {
+            let bad = || format!("bad value for {key}: {value}");
+            match key {
+                "model" => self.vad_model = value.to_string(),
+                "zip_model" => self.ctc_model = value.to_string(),
+                "tokens" => self.tokens = value.to_string(),
+                "qiraat" => self.qiraat = value.to_string(),
+                "letters" => self.letters = value == "1" || value.eq_ignore_ascii_case("true"),
+                "blank_penalty" => self.blank_penalty = value.parse().map_err(|_| bad())?,
+                "threads" => self.threads = value.parse().ok().filter(|&n| n > 0).ok_or_else(bad)?,
+                _ => return Err(format!("unknown setting: {key}")),
+            }
+            Ok(())
+        }
+    }
+
+    /// The ORT environment is process-wide and can only be created once.
+    pub fn ort_env() -> Result<&'static ort::environment::Environment, String> {
+        static ENV: std::sync::OnceLock<ort::environment::Environment> = std::sync::OnceLock::new();
+        if let Some(e) = ENV.get() {
+            return Ok(e);
+        }
+        let e = ort::environment::init().build().map_err(|x| format!("ort env: {x}"))?;
+        Ok(ENV.get_or_init(|| e))
+    }
+
+    /// Loaded models and reference data. Create once, run on as many recordings as needed.
+    pub struct Engine {
+        pub cfg: Config,
+        silero: vad::Silero,
+        ctc: transcriber::Ctc,
+        token2id: HashMap<String, i32>,
+        reference: Reference,
+    }
+
+    impl Engine {
+        pub fn load(cfg: Config) -> Result<Self, String> {
+            let env = ort_env()?;
+            let vad_threads = std::thread::available_parallelism().map_or(1, |n| n.get()).min(4);
+            let silero = vad::Silero::new(&cfg.vad_model, vad_threads, env).map_err(|e| format!("vad model: {e}"))?;
+            let ctc = transcriber::Ctc::new(&cfg.ctc_model, &cfg.tokens, cfg.threads.max(1), env)
+                .map_err(|e| format!("ctc model: {e}"))?;
+            let token2id = transcriber::token_to_id(&ctc.id2token);
+            let reference = Reference::load(&cfg.data_dir)?;
+            Ok(Self { cfg, silero, ctc, token2id, reference })
+        }
+
+        /// Runs the pipeline on 16 kHz mono f32 samples and returns the artifacts as
+        /// `(file name, document)` pairs. `progress` receives the same JSON events that
+        /// `run.py --progress` prints.
+        pub fn run(
+            &mut self,
+            audio: &[f32],
+            progress: &mut dyn FnMut(Value),
+        ) -> Result<Vec<(String, Value)>, String> {
+            let dur = audio.len() as f64 / vad::SR as f64;
+            let secs = |t: Instant, nd: usize| np::round_dec(t.elapsed().as_secs_f64(), nd);
+
+            let t = Instant::now();
+            let features = vad::features(audio);
+            let probs = vad::speech_probs(&features, &mut self.silero).map_err(|e| format!("vad: {e}"))?;
+            let speech = vad::segment(audio, &features, &probs)?;
+            drop(features);
+            progress(json!({"stage": "vad", "elapsed": secs(t, 2)}));
+
+            let fbank = transcriber::compute(audio);
+            let t = Instant::now();
+            let mut last = t;
+            let mut results = Vec::with_capacity(speech.segments.len());
+            for (i, seg) in speech.segments.iter().enumerate() {
+                let r = self.ctc.transcribe(segment_features(&fbank, seg)).map_err(|e| format!("ctc: {e}"))?;
+                results.push(r);
+                let done = i + 1 == speech.segments.len();
+                if done || last.elapsed().as_secs_f64() >= 0.25 {
+                    last = Instant::now();
+                    let elapsed = t.elapsed().as_secs_f64().max(0.001);
+                    progress(json!({
+                        "stage": "transcribing",
+                        "percent": np::round_dec((i + 1) as f64 / speech.segments.len() as f64 * 100.0, 1),
+                        "elapsed": np::round_dec(elapsed, 1),
+                        "speed_x": np::round_dec(seg.padded_end / elapsed, 1),
+                    }));
+                }
+            }
+            drop(fbank);
+            let mut asm = config::assemble(dur, &speech.segments, &results);
+            drop(results);
+            let raw_phonemes = asm.phonemes.clone();
+
+            let t = Instant::now();
+            let recovery = recover(audio, dur, &mut asm, &mut self.ctc)?;
+            let recovery_s = t.elapsed().as_secs_f64();
+
+            progress(json!({"stage": "aligning", "percent": 0.0, "message": "Aligning word timings (CTC)..."}));
+            let t = Instant::now();
+            let tokens = align(&asm, &self.token2id, audio, &speech.pauses, dur, self.cfg.blank_penalty);
+            progress(json!({"stage": "aligning", "percent": 100.0, "elapsed": secs(t, 2)}));
+
+            progress(json!({"stage": "matching", "percent": 0.0, "message": "Matching verses"}));
+            let t = Instant::now();
+            let segs = match_words(&tokens, audio, &asm.logprobs, asm.vocab, &self.token2id, &self.reference);
+            progress(json!({"stage": "matching", "percent": 100.0, "elapsed": secs(t, 2)}));
+
+            let mut segs = matching::qiraat::apply(&segs, &self.cfg.qiraat, &self.cfg.data_dir)
+                .map_err(|e| format!("qiraat: {e}"))?;
+            if self.cfg.letters {
+                dephonemizer::populate_letter_timings(&mut segs, &self.reference.verses);
+            }
+            export::build_all(
+                dur,
+                &raw_phonemes,
+                &speech.pauses,
+                &recovery,
+                recovery_s,
+                &tokens,
+                &segs,
+                &self.cfg.qiraat,
+                &self.reference.verses,
+            )
+        }
+    }
+
+    /// Second transcription pass over untranscribed stretches of speech.
+    pub fn recover(
+        audio: &[f32],
+        dur: f64,
+        asm: &mut Assembly,
+        ctc: &mut transcriber::Ctc,
+    ) -> Result<transcriber::RecoveryOut, String> {
+        let mut scan = transcriber::scan_gaps(audio, dur, &asm.phonemes);
+        for gap in &mut scan.gaps {
+            gap.result = Some(ctc.transcribe(&gap.feats).map_err(|e| format!("recovery: {e}"))?);
+        }
+        Ok(transcriber::apply_gaps(&scan, asm))
+    }
 }

@@ -1,14 +1,11 @@
 //! Indexed Quran reference data (mirrors matching/reference.py).
 
 use std::collections::HashMap;
-use std::fs;
 
 #[derive(Clone, Debug)]
 pub struct RefWord {
-    pub global_index: usize,
     pub surah: i32,
     pub ayah: i32,
-    pub word_in_ayah: usize,
     pub uthmani: String,
     pub phoneme: String,
     pub location: String,
@@ -81,10 +78,8 @@ impl SurahReferenceData {
                         ph_w.clone()
                     };
                     let w = RefWord {
-                        global_index: words.len(),
                         surah,
                         ayah: a,
-                        word_in_ayah: i + 1,
                         uthmani: txt,
                         phoneme: ph_w.clone(),
                         location: format!("{surah}:{a}:{}", i + 1),
@@ -132,9 +127,4 @@ pub fn load_verses_from_str(txt: &str) -> Result<serde_json::Map<String, serde_j
         Some(serde_json::Value::Object(m)) => m.clone(),
         _ => v.as_object().cloned().unwrap_or_default(),
     })
-}
-
-pub fn load_verses(path: &str) -> serde_json::Map<String, serde_json::Value> {
-    let txt = fs::read_to_string(path).unwrap();
-    load_verses_from_str(&txt).unwrap()
 }

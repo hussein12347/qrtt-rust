@@ -33,7 +33,7 @@ class Qrtt {
     Directory? modelDir,
     String qiraat = 'hafs',
     double blankPenalty = 4.0,
-    int threads = 1,
+    int threads = 0,
     String? libraryPath,
     void Function(String message)? onProgress,
     void Function(int received, int total)? onModelProgress,

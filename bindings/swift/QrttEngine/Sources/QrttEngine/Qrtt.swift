@@ -6,14 +6,13 @@ public struct QrttError: Error, CustomStringConvertible {
     public var description: String { "QrttError: \(message)" }
 }
 
-/// The five artifact documents, keyed by file name.
+/// The artifact documents, keyed by file name.
 public struct QrttResult {
     public let artifacts: [String: Any]
     public var output: [String: Any] { artifacts["output.json"] as? [String: Any] ?? [:] }
     public var phonemes: [String: Any] { artifacts["ctc_aligned_phonemes.json"] as? [String: Any] ?? [:] }
     public var raw: [String: Any] { artifacts["raw_transcription.json"] as? [String: Any] ?? [:] }
     public var recovery: [String: Any] { artifacts["recovered_speech.json"] as? [String: Any] ?? [:] }
-    public var qurancaption: [String: Any] { artifacts["qurancaption_segments.json"] as? [String: Any] ?? [:] }
 }
 
 /// Swift wrapper over the Rust engine. No timing logic here: audio in, JSON out.
@@ -22,7 +21,7 @@ public final class QrttEngine {
 
     /// - Parameter dataDir: directory holding `onnx/` and the reference files (the
     ///   release bundle's `data/`, copied into Application Support on first launch).
-    public init(dataDir: String, qiraat: String = "hafs", blankPenalty: Float = 4.0, threads: Int32 = 1) throws {
+    public init(dataDir: String, qiraat: String = "hafs", blankPenalty: Float = 4.0, threads: Int32 = 0) throws {
         guard qrtt_abi_version() == 1 else {
             throw QrttError(message: "qrtt ABI mismatch: library \(qrtt_abi_version()), binding 1")
         }
@@ -31,14 +30,14 @@ public final class QrttEngine {
         }) else {
             throw QrttError(message: "qrtt_engine_new returned null")
         }
-        handle = OpaquePointer(h)
+        handle = h
     }
 
-    deinit { qrtt_engine_free(UnsafeMutableRawPointer(handle)) }
+    deinit { qrtt_engine_free(handle) }
 
     /// Transcribes an audio file. Rust decodes mp3/wav/flac/ogg.
     public func transcribe(file path: String) throws -> QrttResult {
-        let raw = path.withCString { qrtt_run_file(UnsafeRawPointer(handle), $0) }
+        let raw = path.withCString { qrtt_run_file(handle, $0) }
         return try parse(raw)
     }
 
@@ -46,7 +45,7 @@ public final class QrttEngine {
     public func transcribe(pcm: [Float], sampleRate: UInt32 = 16000) throws -> QrttResult {
         guard sampleRate == 16000 else { throw QrttError(message: "sampleRate must be 16000") }
         let raw = pcm.withUnsafeBufferPointer { buf in
-            qrtt_run_pcm(UnsafeRawPointer(handle), buf.baseAddress, buf.count, sampleRate)
+            qrtt_run_pcm(handle, buf.baseAddress, buf.count, sampleRate)
         }
         return try parse(raw)
     }

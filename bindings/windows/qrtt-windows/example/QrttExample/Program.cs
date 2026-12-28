@@ -6,20 +6,21 @@ internal static class Qrtt
     private const string Lib = "qrtt_vad";
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern IntPtr qrtt_engine_new(string dataDir, string qiraat, float blankPenalty, int threads);
+    private static extern IntPtr qrtt_engine_new(
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string dataDir, [MarshalAs(UnmanagedType.LPUTF8Str)] string qiraat, float blankPenalty, int threads);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern void qrtt_engine_free(IntPtr engine);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern IntPtr qrtt_run_file(IntPtr engine, string audioPath);
+    private static extern IntPtr qrtt_run_file(IntPtr engine, [MarshalAs(UnmanagedType.LPUTF8Str)] string audioPath);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern void qrtt_string_free(IntPtr s);
 
     public static JsonDocument Transcribe(string dataDir, string audioPath)
     {
-        IntPtr engine = qrtt_engine_new(dataDir, "hafs", 4.0f, 1);
+        IntPtr engine = qrtt_engine_new(dataDir, "hafs", 0, 0);
         if (engine == IntPtr.Zero) throw new InvalidOperationException("qrtt_engine_new returned null");
         try
         {

@@ -39,7 +39,6 @@ pub fn tok_to_dict(t: &Tok) -> Value {
 
 #[derive(Clone, Debug)]
 pub struct MatchConfig {
-    pub cost_substitution: f64,
     pub cost_deletion: f64,
     pub cost_insertion: f64,
     pub acoustic_confusion_cost: f64,
@@ -56,7 +55,6 @@ pub struct MatchConfig {
 impl Default for MatchConfig {
     fn default() -> Self {
         Self {
-            cost_substitution: 1.0,
             cost_deletion: 1.0,
             cost_insertion: 0.75,
             acoustic_confusion_cost: 0.25,
@@ -519,11 +517,8 @@ pub fn align_and_package_ayahs(
 
     segments
 }
-pub const ISTIAADHA_TEXT: &str = "\u{623}\u{64e}\u{639}\u{64f}\u{648}\u{630}\u{64f}\u{20}\u{628}\u{650}\u{671}\u{644}\u{644}\u{651}\u{64e}\u{647}\u{650}\u{20}\u{645}\u{650}\u{646}\u{64e}\u{20}\u{671}\u{644}\u{634}\u{651}\u{64e}\u{64a}\u{652}\u{637}\u{64e}\u{640}\u{670}\u{646}\u{650}\u{20}\u{671}\u{644}\u{631}\u{651}\u{64e}\u{62c}\u{650}\u{64a}\u{645}\u{650}";
 pub const ISTIAADHA_PH: &str = "\u{621}\u{64e}\u{639}\u{64f}\u{6e5}\u{6e5}\u{630}\u{64f}\u{628}\u{650}\u{644}\u{644}\u{64e}\u{627}\u{627}\u{647}\u{650}\u{645}\u{650}\u{646}\u{64e}\u{634}\u{634}\u{64e}\u{64a}\u{637}\u{64e}\u{627}\u{627}\u{646}\u{650}\u{631}\u{631}\u{64e}\u{62c}\u{650}\u{6e6}\u{6e6}\u{6e6}\u{6e6}\u{645}";
-pub const TAKBEER_TEXT: &str = "\u{627}\u{644}\u{644}\u{651}\u{64e}\u{647}\u{64f}\u{20}\u{623}\u{64e}\u{643}\u{652}\u{628}\u{64e}\u{631}\u{64f}";
 pub const TAKBEER_PH: &str = "\u{621}\u{64e}\u{644}\u{644}\u{64e}\u{627}\u{627}\u{647}\u{64f}\u{621}\u{64e}\u{643}\u{687}\u{628}\u{64e}\u{631}";
-pub const TASMEE_TEXT: &str = "\u{633}\u{64e}\u{645}\u{650}\u{639}\u{64e}\u{20}\u{627}\u{644}\u{644}\u{651}\u{64e}\u{647}\u{64f}\u{20}\u{644}\u{650}\u{645}\u{64e}\u{646}\u{652}\u{20}\u{62d}\u{64e}\u{645}\u{650}\u{62f}\u{64e}\u{647}\u{64f}";
 pub const TASMEE_PH: &str = "\u{633}\u{64e}\u{645}\u{650}\u{639}\u{64e}\u{644}\u{644}\u{64e}\u{627}\u{627}\u{647}\u{64f}\u{644}\u{650}\u{645}\u{64e}\u{6ba}\u{6ba}\u{6ba}\u{62d}\u{64e}\u{645}\u{650}\u{62f}\u{64e}\u{647}";
 pub const ISTIAADHA_WORDS: [&str; 5] = ["\u{621}\u{64e}\u{639}\u{64f}\u{6e5}\u{6e5}\u{630}\u{64f}", "\u{628}\u{650}\u{644}\u{644}\u{64e}\u{627}\u{627}\u{647}\u{650}", "\u{645}\u{650}\u{646}\u{64e}", "\u{634}\u{634}\u{64e}\u{64a}\u{637}\u{64e}\u{627}\u{627}\u{646}\u{650}", "\u{631}\u{631}\u{64e}\u{62c}\u{650}\u{6e6}\u{6e6}\u{6e6}\u{6e6}\u{645}"];
 pub const ISTIAADHA_TEXTS: [&str; 5] = ["\u{623}\u{64e}\u{639}\u{64f}\u{648}\u{630}\u{64f}", "\u{628}\u{650}\u{671}\u{644}\u{644}\u{651}\u{64e}\u{647}\u{650}", "\u{645}\u{650}\u{646}\u{64e}", "\u{671}\u{644}\u{634}\u{651}\u{64e}\u{64a}\u{652}\u{637}\u{64e}\u{640}\u{670}\u{646}\u{650}", "\u{671}\u{644}\u{631}\u{651}\u{64e}\u{62c}\u{650}\u{64a}\u{645}\u{650}"];
@@ -869,10 +864,6 @@ pub fn wget_mut<'a>(segs: &'a mut [Value], r: WordRef) -> &'a mut Value {
 
 fn fnum(w: &Value, k: &str) -> f64 {
     w.get(k).and_then(|v| v.as_f64()).unwrap_or(0.0)
-}
-
-fn fnum_or(w: &Value, k: &str, d: f64) -> f64 {
-    w.get(k).and_then(|v| v.as_f64()).unwrap_or(d)
 }
 
 fn sstr<'a>(w: &'a Value, k: &str) -> &'a str {
@@ -2398,6 +2389,13 @@ pub fn refine_wasl_geminate_boundaries(
                         FRAME_STEP,
                         matches!(c0c, 'م' | 'ن'),
                     );
+                    // Keep the boundary strictly inside c0, at least 30 ms before its end.
+                    new_t = new_t.filter(|&t| pw_start < t && t < c0_e);
+                    if let Some(t) = new_t {
+                        if (c0_e - c0_s) >= 0.060 && t > c0_e - 0.030 {
+                            new_t = Some(r3(c0_e - 0.030)).filter(|&t| pw_start < t && t < c0_e);
+                        }
+                    }
                 }
             }
             if let Some(nt) = new_t {

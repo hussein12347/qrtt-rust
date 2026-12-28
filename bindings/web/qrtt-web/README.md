@@ -1,76 +1,48 @@
 # qrtt-web
 
-Browser and Node client for the Rust engine that produces word-level timings from a
-recitation.
-
-## Why a local server and not WebAssembly
-
-The engine links ONNX Runtime through the `ort` crate. That crate's wasm target expects
-the host to supply the ONNX Runtime C API in JavaScript, which onnxruntime-web does not
-provide (it ships its own JS API instead). So the engine cannot be built to wasm without
-rewriting the two ONNX session call sites against onnxruntime-web. Until that rewrite
-exists, the supported web route is the engine's own HTTP server on the same machine:
+Word-level timings for Quran recitations, computed in the browser. The engine is the Rust crate
+compiled to WebAssembly; its two models run in `onnxruntime-web`. No server is involved and the
+audio never leaves the page.
 
 ```
-qrtt_vad --serve --port 8787 --data-dir ./data
+npm install onnxruntime-web
+npm install <path to a clone>/bindings/web/qrtt-web
 ```
-
-The page then calls it with this package. Same Rust pipeline, same JSON.
-
-## Use it
 
 ```js
-import { QrttClient, decodeToPcm16k } from 'qrtt-web';
+import * as ort from 'onnxruntime-web/wasm';
+import { QrttEngine, decodeToPcm16k } from 'qrtt-web';
 
-const client = new QrttClient();                 // http://127.0.0.1:8787
-const out = await client.transcribeFile(file);   // mp3/wav/flac/ogg, decoded in Rust
-// output.json: surahs -> ayahs -> segments -> words
-for (const surah of out.artifacts['output.json'].surahs) {
-  for (const ayah of surah.ayahs) {
-    for (const seg of ayah.segments ?? []) {
-      for (const w of seg.words ?? []) console.log(w.word, w.start, w.end);
-    }
-  }
-}
+const engine = await QrttEngine.load({ ort, assets: '/qrtt/' });
+const pcm = await decodeToPcm16k(await file.arrayBuffer());
+const result = await engine.align(pcm, {
+  qiraat: 'hafs',
+  onProgress: ({ stage, percent }) => console.log(stage, percent),
+});
+for (const surah of result.surahs)
+  for (const ayah of surah.ayahs)
+    for (const segment of ayah.segments)
+      for (const w of segment.words) console.log(w.location, w.word, w.start, w.end);
 ```
 
-If you prefer to decode in the browser (WebAudio) and send PCM:
+`assets` is a folder you host, laid out like `data/` after `scripts/fetch-data.sh`: the reference
+files, `mappings/`, and `onnx/` with `tokens.txt`, `silero_vad_half.onnx` and the 72.7 MB
+`zipformer_p_arabic_v3.int8.onnx`.
 
-```js
-const pcm = await decodeToPcm16k(await file.arrayBuffer());   // 16 kHz mono f32
-const out = await client.transcribePcm(pcm);
-```
+- Run it in a Web Worker for long recordings, so the page stays responsive. Decode on the page
+  first: workers have no `OfflineAudioContext`.
+- `ort.env.wasm.numThreads` above 1 needs a cross-origin isolated page.
+- `signal` takes an `AbortSignal`; the engine can be used again after an abort.
+- Tauri and Electron apps can use this package as is, or call the Rust crate directly.
 
-## Server
-
-| Route | Body | Result |
-| --- | --- | --- |
-| `GET /health` | - | `{"ok":true,"version":"0.1.0"}` |
-| `POST /transcribe?qiraat=hafs&blank_penalty=4.0` | audio bytes | `{"ok":true,"artifacts":{...}}` |
-| `POST /transcribe?pcm=1` | f32le mono 16 kHz | `{"ok":true,"artifacts":{...}}` |
-
-CORS is open, so a page from any origin on the machine can call it. The server binds
-`127.0.0.1` only and serialises jobs; it is not meant for public hosting.
-
-## Example
-
-Open `example/index.html` from a local static server (any will do, for example
-`npx serve .`), pick an audio file, and the word timings appear.
+`example/index.html` is a complete page.
 
 ## Accuracy
 
-The server runs the same Rust pipeline as the CLI: identical to the original Python
-implementation on x86_64 Linux (17 recordings, every phase and export file). See the
-main README for the one documented last-bit difference in numpy's log10.
+Given the same samples and the same model outputs, the WebAssembly engine returns exactly what the
+Python pipeline returns (`tests/parity/wasm_replay.mjs`). In a real page two things can move a
+timing slightly: the browser's own audio decoder, and rounding inside `onnxruntime-web`.
 
-## Where the engine comes from
+## Licence
 
-The browser package talks to the local engine, so the only thing to set up is the model:
-
-```
-./serve.sh                 # from the Linux bundle: engine + built-in page on :8787
-```
-
-The bundle already carries the reference data, the VAD model and ONNX Runtime; `serve.sh`
-downloads the CTC model once if it is missing. Point this package at the server with
-`new Qrtt({ baseUrl: 'http://127.0.0.1:8787' })`.
+The terms in the repository's `LICENSE`: free for all end users, no commercial use.

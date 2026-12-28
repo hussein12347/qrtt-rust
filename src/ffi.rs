@@ -5,7 +5,7 @@
 //!   - every function that returns `char*` returns a heap JSON string the caller
 //!     must release with `qrtt_string_free`; NULL means allocation failure.
 //!   - results are `{"ok":true,"artifacts":{...}}` or `{"ok":false,"error":"..."}`.
-//!   - `artifacts` holds the same five documents the CLI writes as files, keyed by
+//!   - `artifacts` holds the same documents the CLI writes as files, keyed by
 //!     file name.
 //!   - the engine handle is not thread safe: one handle per thread, or serialise calls.
 //!   - audio given to `qrtt_run_pcm` must be mono f32 at 16 kHz, which is what the
@@ -14,12 +14,15 @@
 
 use std::ffi::{c_char, CStr, CString};
 
-use crate::pipeline::{self, Config};
+use crate::audio;
+use crate::pipeline::{Config, Engine};
 
 pub const QRTT_ABI_VERSION: u32 = 1;
 
+/// The models are loaded on the first run and kept for the following ones.
 pub struct QrttEngine {
     cfg: Config,
+    loaded: Option<Engine>,
 }
 
 fn cstr(p: *const c_char) -> Option<String> {
@@ -40,33 +43,22 @@ fn error_json(msg: &str) -> *mut c_char {
     to_c(serde_json::json!({ "ok": false, "error": msg }).to_string())
 }
 
-fn artifacts_json(audio: &[f32], cfg: &Config) -> String {
-    match pipeline::run_audio(audio, cfg) {
-        Ok(arts) => {
-            let mut m = serde_json::Map::new();
-            for (name, doc) in arts {
-                m.insert(name, doc);
-            }
-            serde_json::json!({ "ok": true, "artifacts": m }).to_string()
-        }
-        Err(e) => serde_json::json!({ "ok": false, "error": e }).to_string(),
+fn run(e: &mut QrttEngine, audio: &[f32]) -> Result<String, String> {
+    if e.loaded.is_none() {
+        e.loaded = Some(Engine::load(e.cfg.clone())?);
     }
+    let engine = e.loaded.as_mut().ok_or("engine not loaded")?;
+    let artifacts: serde_json::Map<_, _> = engine.run(audio, &mut |_| ())?.into_iter().collect();
+    Ok(serde_json::json!({ "ok": true, "artifacts": artifacts }).to_string())
 }
 
-fn base_config(data_dir: &str, qiraat: &str, blank_penalty: f32) -> Config {
-    Config {
-        audio_path: String::new(),
-        pcm_in: String::new(),
-        data_dir: data_dir.to_string(),
-        export_dir: String::new(),
-        model: format!("{data_dir}/onnx/silero_vad_half.onnx"),
-        zip_model: format!("{data_dir}/onnx/zipformer_p_arabic_v3.int8.onnx"),
-        tokens_path: format!("{data_dir}/onnx/tokens.txt"),
-        decoder: String::from("miniaudio"),
-        blank_penalty: if blank_penalty > 0.0 { blank_penalty } else { 4.0 },
-        qiraat: qiraat.to_string(),
-        progress: false,
-        enable_letters: true,
+/// Runs `f` and hands its result to the host. A panic becomes an error reply: letting it
+/// cross the C boundary would abort the host app.
+fn reply(f: impl FnOnce() -> Result<String, String>) -> *mut c_char {
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)) {
+        Ok(Ok(s)) => to_c(s),
+        Ok(Err(e)) => error_json(&e),
+        Err(_) => error_json("internal error"),
     }
 }
 
@@ -82,12 +74,15 @@ pub extern "C" fn qrtt_engine_new(
         return std::ptr::null_mut();
     };
     let q = cstr(qiraat).unwrap_or_else(|| String::from("hafs"));
-    if threads > 0 {
-        std::env::set_var("ONNX_NUM_THREADS", threads.to_string());
+    let mut cfg = Config::new(&dir);
+    cfg.qiraat = q;
+    if blank_penalty > 0.0 {
+        cfg.blank_penalty = blank_penalty;
     }
-    Box::into_raw(Box::new(QrttEngine {
-        cfg: base_config(&dir, &q, blank_penalty),
-    }))
+    if threads > 0 {
+        cfg.threads = threads as usize;
+    }
+    Box::into_raw(Box::new(QrttEngine { cfg, loaded: None }))
 }
 
 /// Releases an engine. Safe on NULL.
@@ -98,8 +93,8 @@ pub extern "C" fn qrtt_engine_free(e: *mut QrttEngine) {
     }
 }
 
-/// Overrides a single setting. Keys: model, zip_model, tokens, decoder, qiraat,
-/// progress ("0"/"1"), blank_penalty. Returns 0 on success, -1 on a bad key.
+/// Overrides a single setting. Keys: model, zip_model, tokens, qiraat, letters ("0"/"1"),
+/// blank_penalty, threads. Returns 0 on success, -1 on a bad key or value.
 #[no_mangle]
 pub extern "C" fn qrtt_engine_set(e: *mut QrttEngine, key: *const c_char, value: *const c_char) -> i32 {
     if e.is_null() {
@@ -108,48 +103,35 @@ pub extern "C" fn qrtt_engine_set(e: *mut QrttEngine, key: *const c_char, value:
     let (Some(k), Some(v)) = (cstr(key), cstr(value)) else {
         return -1;
     };
-    let cfg = unsafe { &mut (*e).cfg };
-    match k.as_str() {
-        "model" => cfg.model = v,
-        "zip_model" => cfg.zip_model = v,
-        "tokens" => cfg.tokens_path = v,
-        "decoder" => cfg.decoder = v,
-        "qiraat" => cfg.qiraat = v,
-        "progress" => cfg.progress = v == "1" || v.eq_ignore_ascii_case("true"),
-        "letters" => cfg.enable_letters = v == "1" || v.eq_ignore_ascii_case("true"),
-        "blank_penalty" => match v.parse::<f32>() {
-            Ok(x) => cfg.blank_penalty = x,
-            Err(_) => return -1,
-        },
-        _ => return -1,
+    let e = unsafe { &mut *e };
+    if e.cfg.set(&k, &v).is_err() {
+        return -1;
+    }
+    match (k.as_str(), &mut e.loaded) {
+        // These don't affect the loaded models.
+        ("qiraat" | "letters" | "blank_penalty", Some(engine)) => engine.cfg = e.cfg.clone(),
+        _ => e.loaded = None,
     }
     0
 }
 
-/// Transcribes an audio file (native builds only: decoding uses miniaudio or ffmpeg).
+/// Transcribes an audio file (mp3, wav, flac and ogg; other containers need ffmpeg on PATH).
 #[no_mangle]
-pub extern "C" fn qrtt_run_file(e: *const QrttEngine, audio_path: *const c_char) -> *mut c_char {
+pub extern "C" fn qrtt_run_file(e: *mut QrttEngine, audio_path: *const c_char) -> *mut c_char {
     if e.is_null() {
         return error_json("null engine");
     }
     let Some(path) = cstr(audio_path) else {
         return error_json("null audio path");
     };
-    let cfg = unsafe { &(*e).cfg };
-    match pipeline::load_audio(&Config {
-        audio_path: path,
-        pcm_in: String::new(),
-        ..clone_cfg(cfg)
-    }) {
-        Ok(audio) => to_c(artifacts_json(&audio, cfg)),
-        Err(err) => error_json(&err),
-    }
+    let e = unsafe { &mut *e };
+    reply(|| run(e, &audio::load_audio_file(&path)?))
 }
 
 /// Transcribes mono f32 samples at 16 kHz.
 #[no_mangle]
 pub extern "C" fn qrtt_run_pcm(
-    e: *const QrttEngine,
+    e: *mut QrttEngine,
     samples: *const f32,
     n: usize,
     sample_rate: u32,
@@ -164,25 +146,8 @@ pub extern "C" fn qrtt_run_pcm(
         return error_json("empty audio");
     }
     let audio = unsafe { std::slice::from_raw_parts(samples, n) };
-    let cfg = unsafe { &(*e).cfg };
-    to_c(artifacts_json(audio, cfg))
-}
-
-fn clone_cfg(c: &Config) -> Config {
-    Config {
-        audio_path: c.audio_path.clone(),
-        pcm_in: c.pcm_in.clone(),
-        data_dir: c.data_dir.clone(),
-        export_dir: c.export_dir.clone(),
-        model: c.model.clone(),
-        zip_model: c.zip_model.clone(),
-        tokens_path: c.tokens_path.clone(),
-        decoder: c.decoder.clone(),
-        blank_penalty: c.blank_penalty,
-        qiraat: c.qiraat.clone(),
-        progress: c.progress,
-        enable_letters: c.enable_letters,
-    }
+    let e = unsafe { &mut *e };
+    reply(|| run(e, audio))
 }
 
 /// Frees a string returned by this module.
@@ -202,6 +167,5 @@ pub extern "C" fn qrtt_abi_version() -> u32 {
 /// Engine version string, static storage, do not free.
 #[no_mangle]
 pub extern "C" fn qrtt_version() -> *const c_char {
-    static V: &[u8] = b"0.1.0\0";
-    V.as_ptr() as *const c_char
+    concat!(env!("CARGO_PKG_VERSION"), "\0").as_ptr() as *const c_char
 }

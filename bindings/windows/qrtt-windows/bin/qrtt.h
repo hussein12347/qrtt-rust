@@ -1,4 +1,4 @@
-/* qrtt.h - C ABI of the Quran Recite2Text Rust engine.
+/* qrtt.h - C ABI of the Quran Recite To Text - Rust engine.
  *
  * Link libqrtt_vad.a / libqrtt_vad.so / qrtt_vad.dll, or load it at runtime.
  * Every function that returns char* gives you a heap JSON string that you must
@@ -11,6 +11,7 @@
  * work on every native platform. qrtt_run_pcm takes mono f32 at 16 kHz; that is the
  * path for browsers and for hosts that already decoded audio themselves.
  *
+ * The models load on the first run and stay loaded, so reuse the handle.
  * A handle is not thread safe. Use one handle per thread or serialise calls.
  */
 #ifndef QRTT_H
@@ -34,15 +35,15 @@ QrttEngine *qrtt_engine_new(const char *data_dir, const char *qiraat, float blan
 
 void qrtt_engine_free(QrttEngine *engine);
 
-/* Keys: "model", "zip_model", "tokens", "decoder", "qiraat", "progress" ("0"/"1"),
- * "blank_penalty". Returns 0 on success, -1 on a bad key. */
+/* Keys: "model", "zip_model", "tokens", "qiraat", "letters" ("0"/"1"), "blank_penalty",
+ * "threads". Returns 0 on success, -1 on a bad key or value. */
 int32_t qrtt_engine_set(QrttEngine *engine, const char *key, const char *value);
 
 /* Decodes and transcribes an audio file. */
-char *qrtt_run_file(const QrttEngine *engine, const char *audio_path);
+char *qrtt_run_file(QrttEngine *engine, const char *audio_path);
 
 /* Transcribes mono f32 samples. sample_rate must be 16000. */
-char *qrtt_run_pcm(const QrttEngine *engine, const float *samples, size_t n, uint32_t sample_rate);
+char *qrtt_run_pcm(QrttEngine *engine, const float *samples, size_t n, uint32_t sample_rate);
 
 void qrtt_string_free(char *s);
 

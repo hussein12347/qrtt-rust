@@ -15,37 +15,49 @@ pub const MAKKI: &str = "makki";
 pub const BASRI: &str = "basri";
 pub const DIMASHQI: &str = "dimashqi";
 
-fn registry() -> HashMap<&'static str, (&'static str, &'static str)> {
-    let mut m = HashMap::new();
-    for k in [
-        "hafs", "shubah", "shuba", "asim", "hamza", "khalaf", "khallad", "kisai",
-        "abu_al_harith", "duri_kisai", "ishaq", "idris", "khalaf_al_ashir",
-    ] {
-        m.insert(k, (KUFI, "hafs"));
-    }
-    for k in ["warsh", "nafi"] {
-        m.insert(k, (MADANI_LAST, "warsh-to-hafs"));
-    }
-    for k in ["qaloon", "qalun"] {
-        m.insert(k, (MADANI_LAST, "qaloon-to-hafs"));
-    }
-    for k in ["ibn_wardan", "wardan", "ibn_jammaz", "jammaz", "abu_jafar"] {
-        m.insert(k, (MADANI_FIRST, "madani-first-to-hafs"));
-    }
-    for k in ["bazzi", "ibn_kathir"] {
-        m.insert(k, (MAKKI, "bazzi-to-hafs"));
-    }
-    m.insert("qunbul", (MAKKI, "qunbul-to-hafs"));
-    for k in ["duri", "duri_abu_amr", "abu_amr", "ruways", "rawh", "yaqub"] {
-        m.insert(k, (BASRI, "duri-to-hafs"));
-    }
-    for k in ["susi"] {
-        m.insert(k, (BASRI, "susi-to-hafs"));
-    }
-    for k in ["hisham", "ibn_dhakwan", "dhakwan", "ibn_amir"] {
-        m.insert(k, (DIMASHQI, "dimashqi-to-hafs"));
-    }
-    m
+/// Rawi -> (counting system, mapping file). The order matters: partial names resolve to the
+/// first entry they contain.
+const REGISTRY: [(&str, &str, &str); 36] = [
+    ("hafs", KUFI, "hafs"),
+    ("shubah", KUFI, "hafs"),
+    ("shuba", KUFI, "hafs"),
+    ("asim", KUFI, "hafs"),
+    ("hamza", KUFI, "hafs"),
+    ("khalaf", KUFI, "hafs"),
+    ("khallad", KUFI, "hafs"),
+    ("kisai", KUFI, "hafs"),
+    ("abu_al_harith", KUFI, "hafs"),
+    ("duri_kisai", KUFI, "hafs"),
+    ("ishaq", KUFI, "hafs"),
+    ("idris", KUFI, "hafs"),
+    ("khalaf_al_ashir", KUFI, "hafs"),
+    ("warsh", MADANI_LAST, "warsh-to-hafs"),
+    ("qaloon", MADANI_LAST, "qaloon-to-hafs"),
+    ("qalun", MADANI_LAST, "qaloon-to-hafs"),
+    ("nafi", MADANI_LAST, "warsh-to-hafs"),
+    ("ibn_wardan", MADANI_FIRST, "madani-first-to-hafs"),
+    ("wardan", MADANI_FIRST, "madani-first-to-hafs"),
+    ("ibn_jammaz", MADANI_FIRST, "madani-first-to-hafs"),
+    ("jammaz", MADANI_FIRST, "madani-first-to-hafs"),
+    ("abu_jafar", MADANI_FIRST, "madani-first-to-hafs"),
+    ("bazzi", MAKKI, "bazzi-to-hafs"),
+    ("qunbul", MAKKI, "qunbul-to-hafs"),
+    ("ibn_kathir", MAKKI, "bazzi-to-hafs"),
+    ("duri", BASRI, "duri-to-hafs"),
+    ("duri_abu_amr", BASRI, "duri-to-hafs"),
+    ("susi", BASRI, "susi-to-hafs"),
+    ("abu_amr", BASRI, "duri-to-hafs"),
+    ("ruways", BASRI, "duri-to-hafs"),
+    ("rawh", BASRI, "duri-to-hafs"),
+    ("yaqub", BASRI, "duri-to-hafs"),
+    ("hisham", DIMASHQI, "dimashqi-to-hafs"),
+    ("ibn_dhakwan", DIMASHQI, "dimashqi-to-hafs"),
+    ("dhakwan", DIMASHQI, "dimashqi-to-hafs"),
+    ("ibn_amir", DIMASHQI, "dimashqi-to-hafs"),
+];
+
+fn rawi(key: &str) -> (&'static str, &'static str) {
+    REGISTRY.iter().find(|r| r.0 == key).map_or((KUFI, "hafs"), |r| (r.1, r.2))
 }
 
 fn arabic_aliases() -> Vec<(&'static str, &'static str)> {
@@ -103,20 +115,13 @@ pub fn normalize_qiraat_name(name: &str) -> String {
         }
     }
     let clean = raw.to_lowercase().replace('-', "_").replace('\'', "").replace(' ', "_");
-    let reg = registry();
-    if reg.contains_key(clean.as_str()) {
+    if REGISTRY.iter().any(|r| r.0 == clean) {
         return clean;
     }
-    for k in reg.keys() {
-        if clean.contains(k) {
-            return (*k).to_string();
-        }
+    if let Some(r) = REGISTRY.iter().find(|r| clean.contains(r.0)) {
+        return r.0.to_string();
     }
     "hafs".to_string()
-}
-
-fn f_of(v: &Value, key: &str) -> Option<f64> {
-    v.get(key).and_then(|x| x.as_f64())
 }
 
 fn loc_parts(loc: &str) -> Vec<String> {
@@ -124,7 +129,6 @@ fn loc_parts(loc: &str) -> Vec<String> {
 }
 
 pub struct QiraatMapper {
-    pub qiraat: String,
     pub system: String,
     pub is_identity: bool,
     source_counts: HashMap<i64, i64>,
@@ -136,13 +140,10 @@ pub struct QiraatMapper {
 }
 
 impl QiraatMapper {
+    #[cfg(feature = "native")]
     pub fn load(qiraat: &str, data_dir: &str) -> Result<Self, String> {
         let key = normalize_qiraat_name(qiraat);
-        let reg = registry();
-        let (system, prefix) = reg
-            .get(key.as_str())
-            .cloned()
-            .unwrap_or((KUFI, "hafs"));
+        let (system, prefix) = rawi(&key);
         if system == KUFI {
             return Self::load_from_str(qiraat, None, None);
         }
@@ -153,10 +154,9 @@ impl QiraatMapper {
         Self::load_from_str(qiraat, Some(&txt), surah_info_txt.as_deref())
     }
 
+    #[cfg(feature = "wasm")]
     pub fn mapping_prefix(qiraat: &str) -> &'static str {
-        let key = normalize_qiraat_name(qiraat);
-        let reg = registry();
-        reg.get(key.as_str()).map(|&(_, p)| p).unwrap_or("hafs")
+        rawi(&normalize_qiraat_name(qiraat)).1
     }
 
     pub fn load_from_str(
@@ -165,13 +165,8 @@ impl QiraatMapper {
         surah_info_json: Option<&str>,
     ) -> Result<Self, String> {
         let key = normalize_qiraat_name(qiraat);
-        let reg = registry();
-        let (system, _prefix) = reg
-            .get(key.as_str())
-            .cloned()
-            .unwrap_or((KUFI, "hafs"));
+        let (system, _prefix) = rawi(&key);
         let mut m = Self {
-            qiraat: key.clone(),
             system: system.to_string(),
             is_identity: system == KUFI,
             source_counts: HashMap::new(),
@@ -722,6 +717,7 @@ fn merge_adjacent_same_ayah(segments: Vec<Value>) -> Vec<Value> {
 }
 
 /// Apply the qiraat mapping from in-memory JSON strings.
+#[cfg(feature = "wasm")]
 pub fn apply_from_str(
     segments: &[Value],
     qiraat: &str,
@@ -736,6 +732,7 @@ pub fn apply_from_str(
 }
 
 /// Apply the qiraat mapping to a segment list when the requested qiraat is not Hafs.
+#[cfg(feature = "native")]
 pub fn apply(segments: &[Value], qiraat: &str, data_dir: &str) -> Result<Vec<Value>, String> {
     let mapper = QiraatMapper::load(qiraat, data_dir)?;
     if mapper.is_identity {

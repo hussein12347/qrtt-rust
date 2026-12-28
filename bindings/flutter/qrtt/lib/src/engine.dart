@@ -17,20 +17,22 @@ class QrttException implements Exception {
 
 /// One word of a recitation with its timing in seconds.
 class QrttWord {
-  QrttWord(this.text, this.start, this.end, {this.ayah, this.surah, this.confidence});
+  QrttWord(this.text, this.start, this.end, {this.ayah, this.surah, this.score});
 
   final String text;
   final double start;
   final double end;
   final int? ayah;
   final int? surah;
-  final double? confidence;
+
+  /// How well the recited sounds match the word, 0 to 1.
+  final double? score;
 
   @override
   String toString() => '$text  ${start.toStringAsFixed(3)}s - ${end.toStringAsFixed(3)}s';
 }
 
-/// The five documents the engine produces, keyed by file name.
+/// The documents the engine produces, keyed by file name.
 class QrttResult {
   QrttResult(this.artifacts);
 
@@ -43,8 +45,6 @@ class QrttResult {
       (artifacts['raw_transcription.json'] as Map).cast<String, dynamic>();
   Map<String, dynamic> get recoveredSpeech =>
       (artifacts['recovered_speech.json'] as Map).cast<String, dynamic>();
-  Map<String, dynamic> get quranCaption =>
-      (artifacts['qurancaption_segments.json'] as Map).cast<String, dynamic>();
 
   /// Every word in `output.json`, in order, flattened across ayahs.
   List<QrttWord> get words {
@@ -77,7 +77,7 @@ class QrttResult {
               end.toDouble(),
               ayah: ayahNo,
               surah: surahNo,
-              confidence: word['confidence'] is num ? (word['confidence'] as num).toDouble() : null,
+              score: (word['score'] as num?)?.toDouble(),
             ));
           }
         }
@@ -100,12 +100,13 @@ class QrttEngine {
   /// Opens an engine against an explicit data directory and model file.
   /// [dataDir] holds the reference data and `onnx/` (tokens, VAD model);
   /// [modelPath] is the CTC model. In an app, [Qrtt.open] fills both in.
+  /// [threads] 0 is the engine's default; the model's output depends slightly on it.
   static QrttEngine open({
     required String dataDir,
     required String modelPath,
     String qiraat = 'hafs',
     double blankPenalty = 4.0,
-    int threads = 1,
+    int threads = 0,
     String? libraryPath,
   }) {
     if (!Directory(dataDir).existsSync()) {
